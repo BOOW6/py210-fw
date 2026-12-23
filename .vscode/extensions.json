@@ -1,0 +1,11 @@
+{
+  "recommendations": [
+    "mcu-debug.mcu-debug",
+    "ms-vscode.cpptools",
+    "ms-vscode.cmake-tools",
+    "ms-vscode.hexeditor"
+  ],
+  "unwantedRecommendations": [
+    "marus25.cortex-debug"
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "configurations": [
+    {
+      "name": "PY32F002A (CMake)",
+      "configurationProvider": "ms-vscode.cmake-tools",
+      "compileCommands": "${workspaceFolder}/build/debug/compile_commands.json",
+      "intelliSenseMode": "gcc-arm",
+      "cStandard": "c11",
+      "includePath": [
+        "${workspaceFolder}/Inc",
+        "${workspaceFolder}/Src",
+        "${workspaceFolder}/../PY32/PY32F0xx_Firmware_V1.5.0/Drivers/PY32F0xx_HAL_Driver/Inc",
+        "${workspaceFolder}/../PY32/PY32F0xx_Firmware_V1.5.0/Drivers/CMSIS/Device/PY32F0xx/Include",
+        "${workspaceFolder}/../PY32/PY32F0xx_Firmware_V1.5.0/Drivers/CMSIS/Include"
+      ],
+      "defines": ["PY32F002Ax5", "USE_FULL_LL_DRIVER"],
+      "browse": {
+        "path": [
+          "${workspaceFolder}/Src",
+          "${workspaceFolder}/Inc",
+          "${workspaceFolder}/../PY32/PY32F0xx_Firmware_V1.5.0/Drivers"
+        ],
+        "limitSymbolsToIncludedHeaders": true
+      }
+    }
+  ],
+  "version": 4
+}

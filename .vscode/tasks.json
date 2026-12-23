@@ -1,0 +1,107 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "CMake: configure (debug)",
+      "type": "shell",
+      "command": "cmake",
+      "args": ["--preset", "debug"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "CMake: configure (release)",
+      "type": "shell",
+      "command": "cmake",
+      "args": ["--preset", "release"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "CMake: build (debug)",
+      "type": "shell",
+      "command": "cmake",
+      "args": ["--build", "--preset", "debug"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": ["$gcc"]
+    },
+    {
+      "label": "CMake: build (release)",
+      "type": "shell",
+      "command": "cmake",
+      "args": ["--build", "--preset", "release"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": "build",
+      "problemMatcher": ["$gcc"]
+    },
+    {
+      "label": "CMake: clean (debug)",
+      "type": "shell",
+      "command": "cmake",
+      "args": ["--build", "--preset", "debug", "--target", "clean"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "OpenOCD: flash (debug)",
+      "type": "shell",
+      "command": "${workspaceFolder}/../PY32_Flasher_27d2d020f4e24e69aa37459801c4672d/openocd.exe",
+      "args": [
+        "-f", "${workspaceFolder}/openocd/cmsis-dap.cfg",
+        "-f", "${workspaceFolder}/openocd/py32f002a.cfg",
+        "-c", "init",
+        "-c", "reset halt",
+        "-c", "program ${workspaceFolder}/build/debug/c210.elf verify reset",
+        "-c", "shutdown"
+      ],
+      "options": { "cwd": "${workspaceFolder}" },
+      "dependsOn": "CMake: build (debug)",
+      "problemMatcher": []
+    },
+    {
+      "label": "OpenOCD: flash (release)",
+      "type": "shell",
+      "command": "${workspaceFolder}/../PY32_Flasher_27d2d020f4e24e69aa37459801c4672d/openocd.exe",
+      "args": [
+        "-f", "${workspaceFolder}/openocd/cmsis-dap.cfg",
+        "-f", "${workspaceFolder}/openocd/py32f002a.cfg",
+        "-c", "init",
+        "-c", "reset halt",
+        "-c", "program ${workspaceFolder}/build/release/c210.elf verify reset",
+        "-c", "shutdown"
+      ],
+      "options": { "cwd": "${workspaceFolder}" },
+      "dependsOn": "CMake: build (release)",
+      "problemMatcher": []
+    },
+    {
+      "label": "OpenOCD: reset/run",
+      "type": "shell",
+      "command": "${workspaceFolder}/../PY32_Flasher_27d2d020f4e24e69aa37459801c4672d/openocd.exe",
+      "args": [
+        "-f", "${workspaceFolder}/openocd/cmsis-dap.cfg",
+        "-f", "${workspaceFolder}/openocd/py32f002a.cfg",
+        "-c", "init",
+        "-c", "reset run",
+        "-c", "shutdown"
+      ],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "OpenOCD: halt",
+      "type": "shell",
+      "command": "${workspaceFolder}/../PY32_Flasher_27d2d020f4e24e69aa37459801c4672d/openocd.exe",
+      "args": [
+        "-f", "${workspaceFolder}/openocd/cmsis-dap.cfg",
+        "-f", "${workspaceFolder}/openocd/py32f002a.cfg",
+        "-c", "init",
+        "-c", "halt",
+        "-c", "shutdown"
+      ],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    }
+  ]
+}

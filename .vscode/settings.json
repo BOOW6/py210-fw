@@ -1,0 +1,16 @@
+{
+  "cmake.useCMakePresets": "always",
+  "cmake.configureOnOpen": true,
+  "cmake.copyCompileCommands": "${workspaceFolder}/compile_commands.json",
+  "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools",
+  "C_Cpp.default.intelliSenseMode": "gcc-arm",
+  "files.associations": {
+    "*.ld": "linkerscript"
+  },
+  "search.exclude": {
+    "build": true
+  },
+  "files.watcherExclude": {
+    "**/build/**": true
+  }
+}
