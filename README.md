@@ -28,13 +28,13 @@
   - 设定值修改后静置 2 s 自动写入 Flash 配置页（最后 1 页 0x08007F80，128B，CRC16），上电自动恢复；
     记录版本 v2（magic `0x43323130`）：setpoint/offset/gain/sleep_timeout_s/display_flip/power_limit_pct；
     字段布局与 v1 前 12 字节一致，v1 记录通过 CRC 校验后迁移（新字段取默认值）
-  - 中键长按约 1 s：停止加热并进入设置菜单（短按中键切下一项，长按中键任意位置退出并保存；最后一项 `RESET` 需左键选 NO、右键选 YES 后短按中键确认，YES 时恢复默认并立即保存）：
-    - `CAL OFS +00C`：左/右键调整温度偏移（-50..+50°C，步进 1°C）
-    - `CAL GAIN 100%`：左/右键调整增益（80%..120%，步进 1%）
-    - `SLEEP  60S`：休眠时间，左/右键在 30/60/120/300 s 间切换（默认 60 s）
-    - `ROT RIGHT` / `ROT LEFT`：右手/左手模式（左手模式显示旋转 180° 并交换 PA0/PA2）
-    - `PWR 100%`：功率限幅，50%..100%（步进 10%，只能低于电阻热预算上限，不能超过）
-    - `RESET NO/YES`：恢复全部设置默认值并保存
+  - 中键长按约 1 s：停止加热并进入列表式设置界面（每页 3 行，自动换页；选中行首 `>`）：
+    - 短按中键：切到下一项；长按中键：应用并退出
+    - 列表：`CAL OFS` / `CAL GAIN` / `SLEEP` / `ROT` / `PWR` / `RESET` / `APPLY`
+    - 左右键调整当前项：OFFSET ±1°C（±50）、GAIN ±1%（80–120%）、SLEEP 30/60/120/300s 循环、ROT 左=RIGHT/右=LEFT、PWR ±10%（50–100%）、RESET 左=NO/右=YES、APPLY 左=NO/右=YES（默认 YES）
+    - 行格式：`>CAL OFS   +00C`（标记1 + 名称宽8 + 空格 + 值右对齐宽6）
+    - 编辑在 `g_edit` 工作副本上进行：ROT/OFS/GAIN 等均不即时生效，仅在应用时调用 `apply_settings()` 并保存
+    - `RESET=YES` 短按中键：直接恢复默认、应用并保存退出；`APPLY=YES` 短按中键：应用并保存退出；`APPLY=NO` 短按中键：放弃并退出；长按中键任意位置=应用并退出
     - 公式为 `T = M + offset + LUT(PA3_raw) × (gain/1000)`；LUT 为 10 点表（PA3 0..4095，步长 455，线性插值），
       初始斜率 0.384°C/count（3.3V/4096÷221÷9.5µV/°C），后续标定只替换 `sensors.c` 的 `k_tip_lut_x10` 表
   - 未插头（PA3 开路饱和）、传感器失败或 VBUS < 3.5 V 时拒绝开启；
@@ -45,7 +45,7 @@
   `ON 200`/`OFF400`/`SLP400`、`V4.86`、`D01%`（2s 平均占空比）、`P 8.9W`（预估近期平均功率，0.1W）
   - 功率模型：`R_total(T) = 2.8Ω × (1 + 0.0006/°C × (T_tip − 25°C))`，`P = VBUS²/R_total(T) × avg_duty`；
     宏 `R_COLD_TOTAL_MILLIOHM=2800`、`R_HOT_ALPHA_MILLI_PER_C=600`（`main.c`），待外部电流表实测后收口
-  - 设置菜单仍为旧 3 行文本布局（下一轮重做）
+  - 设置菜单：列表式 3 行/页自动分页，`>CAL OFS   +00C` 格式，菜单项顺序/操作见上
 
 v1 手动 PWM 与测温已在 5V 实机验证；v2 闭环参数尚待实机验证和整定。
 
@@ -205,6 +205,7 @@ A0000 T23 M23
   v5 加入温度校准/设定值掉电保存后：debug RAM 2360 B / Flash 14540 B；release RAM 2360 B / Flash 12972 B。
   v6 加入 400°C 量程、设置菜单（SLEEP/ROT/PWR/RESET）、配置页 v2（兼容 v1 迁移）与 IWDG 调试冻结：debug RAM 2376 B / Flash 15480 B；release RAM 2368 B / Flash 13904 B。
   v7 加入新首屏（3x 大字 + 右侧 4 行）、10 点温度 LUT（0.384°C/count 初始）与 R_total(T) 功率估算：debug RAM 2432 B / Flash 16284 B；release RAM 2424 B / Flash 14704 B。
+  v8 设置界面改为列表式（3 行/页自动换页、工作副本 `g_edit`、APPLY YES/NO、RESET 直接恢复）：debug RAM 2440 B / Flash 16360 B；release RAM 2440 B / Flash 14824 B。
 - 确认 PB0 输出低，RCC_ICSCR=0x015892fc（24 MHz trim 正确）。
 - OLED 对应显示应为：
   `C210 BRINGUP V0` / `V4.86 L0M0R0U1` / `A4077 TOPN M23`。
