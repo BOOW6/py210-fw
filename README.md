@@ -22,12 +22,14 @@
     单颗 470Ω 瞬时功耗 `(20×235/335)²/470 ≈ 418.8mW`，故最大占空比
     `95.6/418.8 ≈ 22.8%`（273/1200，单颗平均约 95.3mW；100Ω 约 81mW）。
     5V 下电阻功耗仅约 26mW/颗，允许 100% 占空比；该上限随实测 VBUS 动态计算。
-  - 中键：开/关闭环加热
+  - 中键：开/关闭环加热（休眠时按任意键唤醒）
   - 右键：设定温度 +10°C
   - 左键：设定温度 -10°C
   - 未插头（PA3 开路饱和）、传感器失败或 VBUS < 3.5 V 时拒绝开启；
-    加热中检测到异常、温度 >= 350°C 或持续 120 s 自动关断
-- OLED 显示：`C210 PID 200 OFF/ON` / `T 21 D00% V4.86` / `A0000 M21 L0M0R0`
+    加热中检测到异常、温度 >= 350°C 立即关断
+  - 无按键且 U10 无振动 60 s 后进入休眠 `SLP`，关断加热；检测到 U10 振动或按键后自动恢复加热
+  - 连续加热 10 分钟强制关断（OFF），需重新按键开启
+- OLED 显示：`C210 PID 200 OFF/ON /SLP` / `T 21 D00% V4.86` / `A0000 M21 L0M0R0`
   （`T` 烙铁温度、`D` 实际 PWM 占空比整数百分比、`V` VBUS、`A` PA3 raw、`M` MCU 温度、`L/M/R` 按键；
   20V 时实际占空比约 1%，屏幕显示 `D01%` 属正常）
 
@@ -157,6 +159,8 @@ A0000 T23 M23
 - 显示 RES# 在启动后通过 PF4 模拟高阻 + PB6 输出高释放，保持 BOOT0 启动条件安全。
 - 加热只由 `heater.c` 的 TIM1_CH2N 模块输出；`board_init()` 最先拉低 PB0，
   `heater_init()` 配置期间保持 PB0 低，初始化后 `MOE=0`。
+- `HardFault_Handler`/`NMI_Handler` 会立即清 TIM1 `MOE`、把 PB0 强制为推挽输出低，
+  防止异常时 PWM 继续输出。
 - 测温前必须 `heater_suspend_for_sample()` 并等待 `HEATER_BLANKING_US`（150 µs），
   避免 PWM 开关耦合使 PA3 饱和。
 
@@ -177,6 +181,7 @@ A0000 T23 M23
   v3 加入抖动与遥测后：debug RAM 2432 B / Flash 12084 B；release RAM 2432 B / Flash 10956 B。
   v3.1 延长 20V 消隐并丢弃首次 PA3 转换后：debug RAM 2432 B / Flash 12108 B；release RAM 2432 B / Flash 11004 B。
   v3.2 改为 VBUS 线性消隐后：debug RAM 2432 B / Flash 12184 B；release RAM 2432 B / Flash 11056 B。
+  v4 加入 HardFault 强制关断与 60s 无活动休眠后：debug RAM 2440 B / Flash 12492 B；release RAM 2440 B / Flash 11364 B。
 - 确认 PB0 输出低，RCC_ICSCR=0x015892fc（24 MHz trim 正确）。
 - OLED 对应显示应为：
   `C210 BRINGUP V0` / `V4.86 L0M0R0U1` / `A4077 TOPN M23`。

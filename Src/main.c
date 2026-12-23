@@ -13,7 +13,8 @@
 #define SETPOINT_MIN_C     50
 #define SETPOINT_MAX_C     300
 #define SETPOINT_STEP_C    10
-#define HEAT_TIMEOUT_MS    120000u
+#define SLEEP_TIMEOUT_MS   60000u
+#define HEAT_TIMEOUT_MS    600000u
 #define TEMP_TRIP_C        350
 #define VBUS_MIN_HEAT_MV   3500u
 #define KEY_LOCKOUT_MS     50u
@@ -37,6 +38,7 @@ volatile uint32_t g_dbg_u10_events;
 volatile uint16_t g_dbg_heater_duty;
 volatile uint8_t g_dbg_heater_on;
 volatile uint8_t g_dbg_heat_request;
+volatile uint8_t g_dbg_sleep_active;
 volatile uint32_t g_dbg_heat_blocks;
 volatile uint32_t g_dbg_heat_trips;
 volatile int16_t g_dbg_tip_c;
@@ -66,6 +68,9 @@ static uint32_t g_last_key_ms;
 static uint8_t g_prev_left;
 static uint8_t g_prev_mid;
 static uint8_t g_prev_right;
+static uint8_t g_sleep_active;
+static uint32_t g_last_activity_ms;
+static uint32_t g_u10_seen_events;
 static uint32_t g_duty_target_q4;
 static uint32_t g_duty_acc_q4;
 static uint16_t g_duty_cap_active;
@@ -224,6 +229,7 @@ static void update_debug(void)
     g_dbg_heater_duty = heater_get_duty();
     g_dbg_heater_on = heater_is_enabled();
     g_dbg_heat_request = g_heat_request;
+    g_dbg_sleep_active = g_sleep_active;
     g_dbg_tip_c = g_sensors.tip_c;
     g_dbg_tip_c_x10 = g_sensors.tip_c_x10;
     g_dbg_setpoint_c = g_setpoint_c;
@@ -245,7 +251,13 @@ static void render_screen(void)
     p = append_text(p, "C210 PID ");
     p = append_uint(p, (uint32_t)g_setpoint_c, 3, ' ');
     p = append_char(p, ' ');
-    p = append_text(p, (g_heat_request != 0u) ? "ON" : "OFF");
+    if (g_heat_request != 0u) {
+        p = append_text(p, "ON ");
+    } else if (g_sleep_active != 0u) {
+        p = append_text(p, "SLP");
+    } else {
+        p = append_text(p, "OFF");
+    }
     *p = '\0';
     display_draw_text(0, 0, row0);
 
@@ -297,15 +309,44 @@ static void render_screen(void)
     display_draw_text(0, 20, row2);
 }
 
-static void stop_heating(void)
+static void trace_reset(void);
+
+static void clear_heater_output(void)
 {
-    g_heat_request = 0u;
     heater_disable();
     control_reset(&g_control);
     g_duty_target_q4 = 0u;
     g_duty_acc_q4 = 0u;
     g_dbg_duty_target = 0u;
     g_dbg_duty_q4 = 0u;
+}
+
+static void stop_heating(void)
+{
+    g_heat_request = 0u;
+    g_sleep_active = 0u;
+    clear_heater_output();
+}
+
+static void enter_sleep(void)
+{
+    g_heat_request = 0u;
+    g_sleep_active = 1u;
+    clear_heater_output();
+}
+
+static void start_heating(uint32_t now)
+{
+    if (can_heat() == 0) {
+        g_dbg_heat_blocks++;
+        return;
+    }
+    g_heat_request = 1u;
+    g_sleep_active = 0u;
+    g_heat_start_ms = now;
+    g_last_activity_ms = now;
+    clear_heater_output();
+    trace_reset();
 }
 
 static void trace_reset(void)
@@ -318,41 +359,46 @@ static void trace_reset(void)
 static void handle_keys(uint32_t now)
 {
     if ((uint32_t)(now - g_last_key_ms) >= KEY_LOCKOUT_MS) {
-        if ((g_input.mid != 0u) && (g_prev_mid == 0u)) {
-            if (g_heat_request != 0u) {
-                stop_heating();
-            } else if (can_heat()) {
-                g_heat_request = 1u;
-                g_heat_start_ms = now;
-                control_reset(&g_control);
-                g_duty_target_q4 = 0u;
-                g_duty_acc_q4 = 0u;
-                g_dbg_duty_target = 0u;
-                g_dbg_duty_q4 = 0u;
-                trace_reset();
-                heater_disable();
-            } else {
-                g_dbg_heat_blocks++;
-            }
-            g_last_key_ms = now;
-        }
-
-        if ((g_input.right != 0u) && (g_prev_right == 0u)) {
-            if ((int32_t)g_setpoint_c + SETPOINT_STEP_C <= SETPOINT_MAX_C) {
-                g_setpoint_c = (int16_t)(g_setpoint_c + SETPOINT_STEP_C);
-                control_reset(&g_control);
-            }
-            g_last_key_ms = now;
-        }
+        uint8_t key_event = 0u;
 
         if ((g_input.left != 0u) && (g_prev_left == 0u)) {
+            key_event = 1u;
+            if (g_sleep_active != 0u) {
+                start_heating(now);
+            }
             if ((int32_t)g_setpoint_c - SETPOINT_STEP_C >= SETPOINT_MIN_C) {
                 g_setpoint_c = (int16_t)(g_setpoint_c - SETPOINT_STEP_C);
             } else {
                 g_setpoint_c = SETPOINT_MIN_C;
             }
             control_reset(&g_control);
+        }
+
+        if ((g_input.right != 0u) && (g_prev_right == 0u)) {
+            key_event = 1u;
+            if (g_sleep_active != 0u) {
+                start_heating(now);
+            }
+            if ((int32_t)g_setpoint_c + SETPOINT_STEP_C <= SETPOINT_MAX_C) {
+                g_setpoint_c = (int16_t)(g_setpoint_c + SETPOINT_STEP_C);
+            }
+            control_reset(&g_control);
+        }
+
+        if ((g_input.mid != 0u) && (g_prev_mid == 0u)) {
+            key_event = 1u;
+            if (g_sleep_active != 0u) {
+                start_heating(now);
+            } else if (g_heat_request != 0u) {
+                stop_heating();
+            } else {
+                start_heating(now);
+            }
+        }
+
+        if (key_event != 0u) {
             g_last_key_ms = now;
+            g_last_activity_ms = now;
         }
     }
 
@@ -397,6 +443,20 @@ int main(void)
         input_poll(&g_input);
         now = board_uptime_ms();
         handle_keys(now);
+
+        if (g_input.u10_low_events != g_u10_seen_events) {
+            g_u10_seen_events = g_input.u10_low_events;
+            if (g_heat_request != 0u) {
+                g_last_activity_ms = now;
+            } else if (g_sleep_active != 0u) {
+                start_heating(now);
+            }
+        }
+
+        if ((g_heat_request != 0u) &&
+            ((uint32_t)(now - g_last_activity_ms) >= SLEEP_TIMEOUT_MS)) {
+            enter_sleep();
+        }
 
         if ((g_heat_request != 0u) &&
             ((uint32_t)(now - g_heat_start_ms) >= HEAT_TIMEOUT_MS)) {
