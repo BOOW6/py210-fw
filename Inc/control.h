@@ -19,6 +19,7 @@ typedef struct {
 } control_t;
 
 void control_reset(control_t *ctrl);
+void control_set_gains(uint16_t kp, uint16_t ki, uint16_t kd);
 uint16_t control_step(control_t *ctrl, int16_t setpoint_c,
                       int16_t temp_x10, uint16_t max_out);
 

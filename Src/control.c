@@ -7,6 +7,17 @@
 #define CONTROL_NEAR_E10 120
 #define CONTROL_I_DIV 4
 
+static int32_t g_kp = CONTROL_KP;
+static int32_t g_ki = CONTROL_KI;
+static int32_t g_kd = CONTROL_KD;
+
+void control_set_gains(uint16_t kp, uint16_t ki, uint16_t kd)
+{
+    g_kp = (int32_t)kp;
+    g_ki = (int32_t)ki;
+    g_kd = (int32_t)kd;
+}
+
 void control_reset(control_t *ctrl)
 {
     ctrl->integral = 0;
@@ -42,14 +53,14 @@ uint16_t control_step(control_t *ctrl, int16_t setpoint_c,
     dt10 = temp_filt - ctrl->prev_temp_x10;
     ctrl->prev_temp_x10 = temp_filt;
 
-    p = (CONTROL_KP * e10) / 10;
-    d = -(CONTROL_KD * dt10) / 10;
+    p = (g_kp * e10) / 10;
+    d = -(g_kd * dt10) / 10;
 
     if ((e10 > CONTROL_NEAR_E10) || (e10 < -CONTROL_NEAR_E10)) {
         ctrl->integral = 0;
         out = p + d;
     } else {
-        int32_t delta = (CONTROL_KI * e10) / 1000;
+        int32_t delta = (g_ki * e10) / 1000;
         int32_t i_limit = (int32_t)(max_out / CONTROL_I_DIV);
         int32_t next;
 

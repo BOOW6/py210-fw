@@ -4,6 +4,7 @@
 #include "py32f0xx.h"
 #include "py32f0xx_ll_gpio.h"
 #include "u8g2.h"
+#include "ui_font.h"
 
 #define CH1115_I2C_ADDR 0x3Cu
 #define DISPLAY_WIDTH   96u
@@ -14,6 +15,10 @@ static uint8_t g_u8g2_buf[DISPLAY_WIDTH * DISPLAY_HEIGHT / 8u];
 static uint8_t g_i2c_ok;
 static uint8_t g_display_ok;
 static uint8_t g_left_hand;
+
+static uint16_t ui_next_utf8(const char **pp);
+static const ui_font_glyph_t *ui_find_glyph(uint16_t cp);
+static uint8_t ui_glyph_pixel(const ui_font_glyph_t *g, uint8_t row, uint8_t col);
 
 static void delay_loop(uint32_t count)
 {
@@ -320,8 +325,6 @@ int display_init(void)
 
     u8g2_InitDisplay(&g_u8g2);
     u8g2_SetPowerSave(&g_u8g2, 0u);
-    u8g2_SetFont(&g_u8g2, u8g2_font_6x10_tr);
-    u8g2_SetFontPosTop(&g_u8g2);
 
     u8g2_ClearBuffer(&g_u8g2);
     u8g2_SendBuffer(&g_u8g2);
@@ -364,60 +367,147 @@ void display_clear(void)
 
 void display_draw_text(int x, int y, const char *text)
 {
-    u8g2_DrawStr(&g_u8g2, (u8g2_uint_t)x, (u8g2_uint_t)y, text);
+    display_draw_ui_text(x, y, text);
 }
 
-/* Draw up to 3 characters at 3x scale using the existing 6x10 font.
-   The 1x glyphs are rendered into the top-left corner of the raw buffer in
-   unrotated coordinates, captured, erased, and redrawn as 3x3 blocks in the
-   active orientation. */
+/* Draw up to 3 characters at 3x scale from the unified font table. */
 void display_draw_text_x3(int x, int y, const char *text)
 {
-    char tmp[4];
-    uint16_t cols[18];
-    uint8_t n;
-    uint8_t cx;
-    uint8_t cy;
-
-    for (n = 0u; (n < 3u) && (text[n] != '\0'); n++) {
-        tmp[n] = text[n];
-    }
-    tmp[n] = '\0';
+    const char *p = text;
+    int cell_x = x;
+    uint8_t n = 0u;
+    uint8_t r;
 
     u8g2_SetDrawColor(&g_u8g2, 1u);
-    u8g2_SetDisplayRotation(&g_u8g2, &u8g2_cb_r0);
-    u8g2_DrawStr(&g_u8g2, 0u, 0u, tmp);
-
-    /* Buffer layout for vertical_top_lsb, full height: buf[(y/8)*96 + x],
-       bit (y%8). Capture 18 columns x 10 rows. */
-    for (cx = 0u; cx < 18u; cx++) {
-        uint16_t bits = (uint16_t)g_u8g2_buf[cx];
-        bits |= (uint16_t)((uint16_t)g_u8g2_buf[DISPLAY_WIDTH + cx] << 8);
-        cols[cx] = (uint16_t)(bits & 0x03FFu);
-    }
-
-    u8g2_SetDrawColor(&g_u8g2, 0u);
-    for (cy = 0u; cy < 10u; cy++) {
-        u8g2_DrawHLine(&g_u8g2, 0u, (u8g2_uint_t)cy, 18u);
-    }
-    u8g2_SetDrawColor(&g_u8g2, 1u);
-
-    u8g2_SetDisplayRotation(&g_u8g2,
-        (g_left_hand != 0u) ? &u8g2_cb_mirror_vertical : &u8g2_cb_mirror);
-
-    for (cx = 0u; cx < (uint8_t)(n * 6u); cx++) {
-        uint16_t bits = cols[cx];
-        for (cy = 0u; cy < 10u; cy++) {
-            if ((bits & (1u << cy)) != 0u) {
+    while ((*p != '\0') && (n < 3u)) {
+        uint16_t cp = ui_next_utf8(&p);
+        const ui_font_glyph_t *g = ui_find_glyph(cp);
+        n++;
+        if (g == 0) {
+            cell_x += 18;
+            continue;
+        }
+        for (r = 0u; r < g->height; r++) {
+            uint8_t col = 0u;
+            while (col < g->width) {
+                uint8_t start;
                 uint8_t dy;
+                if (ui_glyph_pixel(g, r, col) == 0u) {
+                    col++;
+                    continue;
+                }
+                start = col;
+                while ((col < g->width) && (ui_glyph_pixel(g, r, col) != 0u)) {
+                    col++;
+                }
                 for (dy = 0u; dy < 3u; dy++) {
                     u8g2_DrawHLine(&g_u8g2,
-                        (u8g2_uint_t)(x + (int)cx * 3),
-                        (u8g2_uint_t)(y + (int)cy * 3 + (int)dy),
-                        3u);
+                        (u8g2_uint_t)(cell_x + (int)start * 3),
+                        (u8g2_uint_t)(y + ((int)g->top + (int)r) * 3 + (int)dy),
+                        (u8g2_uint_t)((col - start) * 3));
                 }
             }
         }
+        cell_x += (int)g->advance * 3;
+    }
+}
+
+static uint16_t ui_next_utf8(const char **pp)
+{
+    const uint8_t *p = (const uint8_t *)*pp;
+    uint16_t cp;
+
+    if (p[0] < 0x80u) {
+        cp = p[0];
+        *pp += 1;
+    } else if (((p[0] & 0xE0u) == 0xC0u) && (p[1] != 0u)) {
+        cp = (uint16_t)((((uint16_t)(p[0] & 0x1Fu)) << 6) | (uint16_t)(p[1] & 0x3Fu));
+        *pp += 2;
+    } else if (((p[0] & 0xF0u) == 0xE0u) && (p[1] != 0u) && (p[2] != 0u)) {
+        cp = (uint16_t)((((uint16_t)(p[0] & 0x0Fu)) << 12) |
+                        (((uint16_t)(p[1] & 0x3Fu)) << 6) |
+                        (uint16_t)(p[2] & 0x3Fu));
+        *pp += 3;
+    } else {
+        cp = (uint16_t)'?';
+        *pp += 1;
+    }
+    return cp;
+}
+
+static const ui_font_glyph_t *ui_find_glyph(uint16_t cp)
+{
+    uint16_t lo = 0u;
+    uint16_t hi = ui_font_glyph_count;
+
+    while (lo < hi) {
+        uint16_t mid = (uint16_t)((lo + hi) / 2u);
+        if (ui_font_glyphs[mid].codepoint == cp) {
+            return &ui_font_glyphs[mid];
+        }
+        if (ui_font_glyphs[mid].codepoint < cp) {
+            lo = (uint16_t)(mid + 1u);
+        } else {
+            hi = mid;
+        }
+    }
+    return 0;
+}
+
+static uint8_t ui_glyph_pixel(const ui_font_glyph_t *g, uint8_t row, uint8_t col)
+{
+    uint8_t row_bytes = (uint8_t)((g->width + 7u) / 8u);
+    uint8_t byte = ui_font_bitmap[g->offset + (uint16_t)row * row_bytes + (col / 8u)];
+    return (uint8_t)((byte & (uint8_t)(0x80u >> (col % 8u))) != 0u);
+}
+
+int16_t display_ui_text_width(const char *text)
+{
+    int16_t w = 0;
+    const char *p = text;
+
+    while (*p != '\0') {
+        uint16_t cp = ui_next_utf8(&p);
+        const ui_font_glyph_t *g = ui_find_glyph(cp);
+        w = (int16_t)(w + ((g != 0) ? (int16_t)g->advance : 5));
+    }
+    return w;
+}
+
+/* 10px UI font (Fusion Pixel), y is the top of the 10px line box. */
+void display_draw_ui_text(int x, int y, const char *text)
+{
+    const char *p = text;
+    int16_t cx = (int16_t)x;
+    uint8_t r;
+
+    u8g2_SetDrawColor(&g_u8g2, 1u);
+    while (*p != '\0') {
+        uint16_t cp = ui_next_utf8(&p);
+        const ui_font_glyph_t *g = ui_find_glyph(cp);
+        if (g == 0) {
+            cx = (int16_t)(cx + 5);
+            continue;
+        }
+        for (r = 0u; r < g->height; r++) {
+            uint8_t col = 0u;
+            while (col < g->width) {
+                uint8_t start;
+                if (ui_glyph_pixel(g, r, col) == 0u) {
+                    col++;
+                    continue;
+                }
+                start = col;
+                while ((col < g->width) && (ui_glyph_pixel(g, r, col) != 0u)) {
+                    col++;
+                }
+                u8g2_DrawHLine(&g_u8g2,
+                    (u8g2_uint_t)(cx + (int16_t)start),
+                    (u8g2_uint_t)(y + (int)g->top + (int)r),
+                    (u8g2_uint_t)(col - start));
+            }
+        }
+        cx = (int16_t)(cx + g->advance);
     }
 }
 

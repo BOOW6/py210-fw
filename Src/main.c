@@ -6,6 +6,7 @@
 #include "sensors.h"
 #include "settings.h"
 #include "stats.h"
+#include "ui_strings.h"
 
 #include "py32f0xx.h"
 
@@ -28,10 +29,14 @@
 #define MENU_IDX_SLEEP     2u
 #define MENU_IDX_STBY      3u
 #define MENU_IDX_ROT       4u
-#define MENU_IDX_POWER     5u
-#define MENU_IDX_RESET     6u
-#define MENU_IDX_APPLY     7u
-#define MENU_ITEM_COUNT    8u
+#define MENU_IDX_LANG      5u
+#define MENU_IDX_PID_KP    6u
+#define MENU_IDX_PID_KI    7u
+#define MENU_IDX_PID_KD    8u
+#define MENU_IDX_POWER     9u
+#define MENU_IDX_RESET     10u
+#define MENU_IDX_APPLY     11u
+#define MENU_ITEM_COUNT    12u
 #define MENU_TIMEOUT_MS    60000u
 #define STANDBY_TO_SLEEP_MS 300000u
 #define DISPLAY_DIM_TIMEOUT_MS 30000u
@@ -97,6 +102,10 @@ volatile uint16_t g_dbg_sleep_timeout_s;
 volatile uint8_t g_dbg_left_hand;
 volatile uint8_t g_dbg_power_limit_w;
 volatile int16_t g_dbg_standby_temp_c;
+volatile uint8_t g_dbg_language;
+volatile uint16_t g_dbg_pid_kp;
+volatile uint16_t g_dbg_pid_ki;
+volatile uint16_t g_dbg_pid_kd;
 volatile uint8_t g_dbg_standby_active;
 volatile uint8_t g_dbg_boost_active;
 volatile uint8_t g_dbg_fault_code;
@@ -470,6 +479,10 @@ static void update_debug(void)
     g_dbg_left_hand = g_cfg.display_flip;
     g_dbg_power_limit_w = g_cfg.power_limit_w;
     g_dbg_standby_temp_c = g_cfg.standby_temp_c;
+    g_dbg_language = g_cfg.language;
+    g_dbg_pid_kp = g_cfg.pid_kp;
+    g_dbg_pid_ki = g_cfg.pid_ki;
+    g_dbg_pid_kd = g_cfg.pid_kd;
     g_dbg_standby_active = g_standby_active;
     g_dbg_boost_active = g_boost_active;
     g_dbg_fault_code = active_fault_code(board_uptime_ms());
@@ -479,29 +492,10 @@ static void update_debug(void)
     g_dbg_r_total_mohm = r_total_milliohm(g_sensors.tip_c);
 }
 
-static const char * const k_menu_names[MENU_ITEM_COUNT] = {
-    "CAL OFS", "CAL GAIN", "SLEEP", "STBY", "ROT", "PWR", "RESET", "APPLY"
-};
-
-static void format_menu_row(uint8_t idx, uint8_t selected, char *out)
+static void format_menu_value(uint8_t idx, char *out)
 {
-    char val[8];
-    char *p = out;
-    char *v = val;
-    uint8_t n;
-    uint8_t len;
-
-    p = append_char(p, (selected != 0u) ? '>' : ' ');
-    n = 0u;
-    while ((k_menu_names[idx][n] != '\0') && (n < 8u)) {
-        *p++ = k_menu_names[idx][n];
-        n++;
-    }
-    while (n < 8u) {
-        *p++ = ' ';
-        n++;
-    }
-    p = append_char(p, ' ');
+    char *v = out;
+    uint8_t lang = (g_cfg.language != 0u) ? 1u : 0u;
 
     if (idx == MENU_IDX_OFFSET) {
         if (g_edit.temp_offset_c < 0) {
@@ -513,34 +507,34 @@ static void format_menu_row(uint8_t idx, uint8_t selected, char *out)
         }
         v = append_char(v, 'C');
     } else if (idx == MENU_IDX_GAIN) {
-        v = append_uint(v, ((uint32_t)g_edit.temp_gain_permille + 5u) / 10u, 3, ' ');
+        v = append_uint(v, ((uint32_t)g_edit.temp_gain_permille + 5u) / 10u, 1, ' ');
         v = append_char(v, '%');
     } else if (idx == MENU_IDX_SLEEP) {
-        v = append_uint(v, (uint32_t)g_edit.sleep_timeout_s, 3, ' ');
+        v = append_uint(v, (uint32_t)g_edit.sleep_timeout_s, 1, ' ');
         v = append_char(v, 'S');
     } else if (idx == MENU_IDX_STBY) {
-        v = append_uint(v, (uint32_t)g_edit.standby_temp_c, 3, ' ');
+        v = append_uint(v, (uint32_t)g_edit.standby_temp_c, 1, ' ');
         v = append_char(v, 'C');
     } else if (idx == MENU_IDX_ROT) {
-        v = append_text(v, (g_edit.display_flip != 0u) ? "LEFT" : "RIGHT");
+        v = append_text(v, (g_edit.display_flip != 0u) ? k_ui_val_left_hand[lang]
+                                                         : k_ui_val_right_hand[lang]);
+    } else if (idx == MENU_IDX_LANG) {
+        v = append_text(v, k_ui_lang_values[(g_edit.language != 0u) ? 1u : 0u]);
+    } else if (idx == MENU_IDX_PID_KP) {
+        v = append_uint(v, (uint32_t)g_edit.pid_kp, 1, ' ');
+    } else if (idx == MENU_IDX_PID_KI) {
+        v = append_uint(v, (uint32_t)g_edit.pid_ki, 1, ' ');
+    } else if (idx == MENU_IDX_PID_KD) {
+        v = append_uint(v, (uint32_t)g_edit.pid_kd, 1, ' ');
     } else if (idx == MENU_IDX_POWER) {
-        v = append_uint(v, (uint32_t)g_edit.power_limit_w, 3, ' ');
+        v = append_uint(v, (uint32_t)g_edit.power_limit_w, 1, ' ');
         v = append_char(v, 'W');
     } else if (idx == MENU_IDX_RESET) {
-        v = append_text(v, (g_reset_yes != 0u) ? "YES" : "NO");
+        v = append_text(v, (g_reset_yes != 0u) ? k_ui_val_yes[lang] : k_ui_val_no[lang]);
     } else {
-        v = append_text(v, (g_apply_yes != 0u) ? "YES" : "NO");
+        v = append_text(v, (g_apply_yes != 0u) ? k_ui_val_yes[lang] : k_ui_val_no[lang]);
     }
-
-    len = (uint8_t)(v - val);
-    while (len < 6u) {
-        *p++ = ' ';
-        len++;
-    }
-    for (n = 0u; n < (uint8_t)(v - val); n++) {
-        *p++ = val[n];
-    }
-    *p = '\0';
+    *v = '\0';
 }
 
 static void render_screen(void)
@@ -555,15 +549,23 @@ static void render_screen(void)
         uint8_t idx = (uint8_t)(g_menu_mode - 1u);
         uint8_t page_start = (uint8_t)((idx / 3u) * 3u);
         uint8_t row;
-        char mrow[17];
+        uint8_t lang = (g_cfg.language != 0u) ? 1u : 0u;
+        char mval[16];
 
         for (row = 0u; row < 3u; row++) {
             uint8_t item = (uint8_t)(page_start + row);
+            int16_t vw;
+            int vx;
+            int y = (int)(row * 10u);
             if (item >= MENU_ITEM_COUNT) {
                 break;
             }
-            format_menu_row(item, (uint8_t)((item == idx) ? 1u : 0u), mrow);
-            display_draw_text(0, (int)(row * 10u), mrow);
+            format_menu_value(item, mval);
+            vw = display_ui_text_width(mval);
+            vx = 96 - (int)vw;
+            display_draw_ui_text(0, y, (item == idx) ? ">" : " ");
+            display_draw_ui_text(8, y, k_ui_menu_names[lang][item]);
+            display_draw_ui_text(vx, y, mval);
         }
         return;
     }
@@ -762,6 +764,7 @@ static void apply_settings(void)
     sensors_set_calibration(g_cfg.temp_offset_c, g_cfg.temp_gain_permille);
     input_set_swap_left_right(g_cfg.display_flip);
     display_set_orientation(g_cfg.display_flip);
+    control_set_gains(g_cfg.pid_kp, g_cfg.pid_ki, g_cfg.pid_kd);
 }
 
 static void save_settings(void)
@@ -863,7 +866,8 @@ static uint8_t adjust_is_repeatable(void)
     {
         uint8_t idx = (uint8_t)(g_menu_mode - 1u);
         return (uint8_t)((idx == MENU_IDX_OFFSET) || (idx == MENU_IDX_GAIN) ||
-                         (idx == MENU_IDX_POWER));
+                         (idx == MENU_IDX_POWER) || (idx == MENU_IDX_PID_KP) ||
+                         (idx == MENU_IDX_PID_KI) || (idx == MENU_IDX_PID_KD));
     }
 }
 
@@ -906,6 +910,29 @@ static void adjust_step(uint8_t dir, uint32_t now)
             g_edit.standby_temp_c = (int16_t)k_standby_options[s];
         } else if (idx == MENU_IDX_ROT) {
             g_edit.display_flip = (left != 0u) ? 0u : 1u;
+        } else if (idx == MENU_IDX_LANG) {
+            g_edit.language = (right != 0u) ? 1u : 0u;
+        } else if (idx == MENU_IDX_PID_KP) {
+            if ((left != 0u) && (g_edit.pid_kp > SETTINGS_MIN_PID_KP)) {
+                g_edit.pid_kp--;
+            }
+            if ((right != 0u) && (g_edit.pid_kp < SETTINGS_MAX_PID_KP)) {
+                g_edit.pid_kp++;
+            }
+        } else if (idx == MENU_IDX_PID_KI) {
+            if ((left != 0u) && ((int32_t)g_edit.pid_ki - 5 >= SETTINGS_MIN_PID_KI)) {
+                g_edit.pid_ki = (uint16_t)(g_edit.pid_ki - 5u);
+            }
+            if ((right != 0u) && ((int32_t)g_edit.pid_ki + 5 <= SETTINGS_MAX_PID_KI)) {
+                g_edit.pid_ki = (uint16_t)(g_edit.pid_ki + 5u);
+            }
+        } else if (idx == MENU_IDX_PID_KD) {
+            if ((left != 0u) && ((int32_t)g_edit.pid_kd - 5 >= SETTINGS_MIN_PID_KD)) {
+                g_edit.pid_kd = (uint16_t)(g_edit.pid_kd - 5u);
+            }
+            if ((right != 0u) && ((int32_t)g_edit.pid_kd + 5 <= SETTINGS_MAX_PID_KD)) {
+                g_edit.pid_kd = (uint16_t)(g_edit.pid_kd + 5u);
+            }
         } else if (idx == MENU_IDX_POWER) {
             if ((left != 0u) &&
                 ((int32_t)g_edit.power_limit_w - 5 >= SETTINGS_MIN_POWER_LIMIT_W)) {

@@ -26,15 +26,18 @@
   - 右键：设定温度 +5°C；左键：-5°C；长按左右键 500ms 后每 120ms 连调
   - 左右键同时按住（≥300ms）：切换 Boost（目标 = min(设定+50°C, 400°C)，30s 后自动恢复；入菜单/休眠/关断取消）
   - 设定值修改后静置 2 s 自动写入 Flash 配置页（最后 1 页 0x08007F80，128B，CRC16），上电自动恢复；
-    记录版本 v3（magic `0x43323130`）：setpoint/offset/gain/sleep_timeout_s/display_flip/power_limit_w/standby_temp_c；
-    v1/v2 记录通过 CRC 校验后迁移（v2 的 power_limit_pct 丢弃，新字段取默认：60W/150°C）
+    记录版本 v4（magic `0x43323130`）：setpoint/offset/gain/sleep_timeout_s/display_flip/power_limit_w/standby_temp_c/language/pid_kp/pid_ki/pid_kd；
+    v1–v3 记录通过 CRC 校验后迁移（旧字段保留，新字段取默认：中文、PID 25/100/50）
   - 中键长按约 1 s：停止加热并进入列表式设置界面（每页 3 行，自动换页；选中行首 `>`；60s 无按键自动放弃退出）：
     - 短按中键：切到下一项；长按中键：应用并退出
-    - 列表：`CAL OFS` / `CAL GAIN` / `SLEEP` / `STBY` / `ROT` / `PWR` / `RESET` / `APPLY`
-    - 左右键调整当前项：OFFSET ±1°C（±50）、GAIN ±1%（80–120%）、SLEEP 30/60/120/300s 循环、STBY 100/150/200°C 循环、ROT 左=RIGHT/右=LEFT、PWR ±5W（5–60W，默认60W）、RESET 左=NO/右=YES、APPLY 左=NO/右=YES（默认 YES）
-    - 行格式：`>CAL OFS   +00C`（标记1 + 名称宽8 + 空格 + 值右对齐宽6）
-    - 编辑在 `g_edit` 工作副本上进行：ROT/OFS/GAIN 等均不即时生效，仅在应用时调用 `apply_settings()` 并保存
-    - `RESET=YES` 短按中键：直接恢复默认、应用并保存退出；`APPLY=YES` 短按中键：应用并保存退出；`APPLY=NO` 短按中键：放弃并退出；长按中键任意位置=应用并退出
+    - 共 12 项 / 4 页：第1页 温度偏移/温度增益/休眠时间；第2页 待机温度/左右手/语言；
+      第3页 PID比例/PID积分/PID微分（三项同页）；第4页 功率限幅/恢复默认/应用退出
+    - 英文界面（`语言=EN`）：Offset/Gain/Sleep/Standby/Rotate/Language/PID Kp/PID Ki/PID Kd/Max Power/Reset/Apply，值为 Right/Left、Yes/No、EN
+    - 左右键调整：OFFSET ±1°C（±50）、GAIN ±1%（80–120%）、SLEEP 30/60/120/300s、STBY 100/150/200°C、
+      ROT 左=右手/右=左手、LANG 左=中文/右=EN、PID Kp ±1（1–100）、Ki ±5（0–500）、Kd ±5（0–500）、
+      PWR ±5W（5–60W）、RESET 左=否/右=是、APPLY 左=否/右=是（默认 是）
+    - 编辑在 `g_edit` 工作副本上进行：ROT/OFS/GAIN/语言/PID 均不即时生效，仅在应用时调用 `apply_settings()`（含 `control_set_gains()`）并保存
+    - `RESET=YES` 短按中键：直接恢复默认（中文、PID 25/100/50）、应用并保存退出；`APPLY=YES` 应用并保存退出；`APPLY=NO` 放弃并退出；长按中键任意位置=应用并退出
     - 公式为 `T = M + offset + LUT(PA3_raw) × (gain/1000)`；LUT 为 10 点表（PA3 0..4095，步长 455，线性插值），
       初始斜率 0.384°C/count（3.3V/4096÷221÷9.5µV/°C），后续标定只替换 `sensors.c` 的 `k_tip_lut_x10` 表
   - 安全与保护：
@@ -56,7 +59,7 @@
   `ON 200`/`BST400`/`SBY150`/`SLP400`/`OFF400`、`V4.86`、`D01%`（2s 平均占空比）、`P 8.9W`（预估近期平均功率，0.1W）
   - 功率模型：`R_total(T) = 2.8Ω × (1 + 0.0006/°C × (T_tip − 25°C))`，`P = VBUS²/R_total(T) × avg_duty`；
     宏 `R_COLD_TOTAL_MILLIOHM=2800`、`R_HOT_ALPHA_MILLI_PER_C=600`（`main.c`），待外部电流表实测后收口
-  - 设置菜单：列表式 3 行/页自动分页，`>CAL OFS   +00C` 格式，菜单项顺序/操作见上
+  - 设置菜单：中文/英文列表式 3 行/页自动分页（统一字库渲染，值右对齐），菜单项顺序/操作见上
 
 v1 手动 PWM 与测温已在 5V 实机验证；v2 闭环参数尚待实机验证和整定。
 
@@ -162,6 +165,7 @@ cmake --build --preset release
 - `g_dbg_duty_cap`（当前 VBUS 下电阻限定的占空比计数上限，1200=100%）、`g_dbg_max_out`
 - `g_dbg_temp_offset_c`、`g_dbg_temp_gain_permille`、`g_dbg_menu_mode`、`g_dbg_settings_save_ok`、`g_dbg_settings_saves`
 - `g_dbg_settings_resets`、`g_dbg_sleep_timeout_s`、`g_dbg_left_hand`、`g_dbg_power_limit_w`、`g_dbg_standby_temp_c`
+- `g_dbg_language`、`g_dbg_pid_kp`、`g_dbg_pid_ki`、`g_dbg_pid_kd`
 - `g_dbg_standby_active`、`g_dbg_boost_active`、`g_dbg_fault_code`、`g_dbg_display_dimmed`
 - `g_dbg_avg_duty_q4`、`g_dbg_power_x10`、`g_dbg_r_total_mohm`
 - `g_dbg_duty_target`（目标平均占空比计数）、`g_dbg_duty_q4`（1/16 计数单位目标）
@@ -219,6 +223,16 @@ A0000 T23 M23
   v7 加入新首屏（3x 大字 + 右侧 4 行）、10 点温度 LUT（0.384°C/count 初始）与 R_total(T) 功率估算：debug RAM 2432 B / Flash 16284 B；release RAM 2424 B / Flash 14704 B。
   v8 设置界面改为列表式（3 行/页自动换页、工作副本 `g_edit`、APPLY YES/NO、RESET 直接恢复）：debug RAM 2440 B / Flash 16360 B；release RAM 2440 B / Flash 14824 B。
   v9 加入故障码与安全监测、待机/菜单超时、OLED 调暗、5°C 步进+连调、Boost、瓦特限幅(配置 v3)、统计持久化(`stats.c`)：debug RAM 2696 B / Flash 20048 B；release RAM 2696 B / Flash 18060 B。
+  v10 中文字库/统一字库（`tools/gen_ui_font.py` 生成：ASCII 来自 u8g2 6x10、汉字来自 Fusion Pixel 10px）、设置页中英文与 PID 参数（配置 v4）：debug RAM 2728 B / Flash 21124 B；release RAM 2728 B / Flash 19180 B。
+
+## 中文字库与构建时子集化
+
+- 字符串源文件：`Src/ui_strings.c` / `Inc/ui_strings.h`（中英文菜单名与值词）。
+- 生成脚本：`tools/gen_ui_font.py`，由 CMake 在编译前调用（依赖 `Src/ui_strings.c`、`tools/fonts/u8g2_font_6x10_tr.c`、BDF）。
+- 字库来源：ASCII 0x20–0x7E 解码自 `tools/fonts/u8g2_font_6x10_tr.c`（旧 `Src/u8g2_font_6x10_tr.c` 已移入 tools，不再编译）；非 ASCII 来自
+  `../fusion-font/10px/fusion-pixel-10px-monospaced-zh_hans.bdf`（CMake 缓存变量 `FUSION_FONT_BDF`，缺失会 configure 报错；文件位于工作区 `fusion-font/`）。
+- 输出：`build/<preset>/generated/ui_font_10px.c`（当前 133 字形 / 1270B 位图）；`display.c` 用该表渲染所有文本与 3x 大字温度，程序仅使用这一套字库。
+- 改字后只需重新编译；若引入新汉字，脚本会自动从 BDF 提取。
 - 确认 PB0 输出低，RCC_ICSCR=0x015892fc（24 MHz trim 正确）。
 - OLED 对应显示应为：
   `C210 BRINGUP V0` / `V4.86 L0M0R0U1` / `A4077 TOPN M23`。

@@ -36,6 +36,30 @@ if(NOT EXISTS "${PY32_FW_ROOT}/Drivers/PY32F0xx_HAL_Driver/Inc/py32f0xx_ll_adc.h
     message(FATAL_ERROR "PY32 firmware library not found at ${PY32_FW_ROOT}")
 endif()
 
+# Fusion Pixel UI font (BDF) and build-time subset generator
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+set(FUSION_FONT_BDF
+    "${CMAKE_CURRENT_SOURCE_DIR}/../fusion-font/10px/fusion-pixel-10px-monospaced-zh_hans.bdf"
+    CACHE FILEPATH "Fusion Pixel 10px monospaced zh_hans BDF font")
+if(NOT EXISTS "${FUSION_FONT_BDF}")
+    message(FATAL_ERROR "Fusion Pixel BDF font not found at ${FUSION_FONT_BDF}")
+endif()
+set(UI_FONT_GEN_C "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_font_10px.c")
+add_custom_command(
+    OUTPUT "${UI_FONT_GEN_C}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
+    COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_ui_font.py"
+            --bdf "${FUSION_FONT_BDF}"
+            --u8g2 "${CMAKE_CURRENT_SOURCE_DIR}/tools/fonts/u8g2_font_6x10_tr.c"
+            --strings "${CMAKE_CURRENT_SOURCE_DIR}/Src/ui_strings.c"
+            --out "${UI_FONT_GEN_C}"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_ui_font.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/fonts/u8g2_font_6x10_tr.c"
+            "${CMAKE_CURRENT_SOURCE_DIR}/Src/ui_strings.c"
+            "${FUSION_FONT_BDF}"
+    COMMENT "Generating Chinese UI font subset"
+    VERBATIM)
+
 # ---------------------------------------------------------------------------
 # Sources
 # ---------------------------------------------------------------------------
@@ -44,12 +68,13 @@ set(APP_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/system_py32f0xx.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/board.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/display.c"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Src/u8g2_font_6x10_tr.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/input.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/heater.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/control.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/settings.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/stats.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Src/ui_strings.c"
+    "${UI_FONT_GEN_C}"
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/sensors.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/py32f0xx_it.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/main.c")

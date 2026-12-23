@@ -26,6 +26,16 @@ extern "C" {
 #define SETTINGS_DEFAULT_STANDBY_TEMP_C 150
 #define SETTINGS_MIN_STANDBY_TEMP_C   100
 #define SETTINGS_MAX_STANDBY_TEMP_C   200
+#define SETTINGS_DEFAULT_LANGUAGE     0
+#define SETTINGS_DEFAULT_PID_KP       25
+#define SETTINGS_DEFAULT_PID_KI       100
+#define SETTINGS_DEFAULT_PID_KD       50
+#define SETTINGS_MIN_PID_KP           1
+#define SETTINGS_MAX_PID_KP           100
+#define SETTINGS_MIN_PID_KI           0
+#define SETTINGS_MAX_PID_KI           500
+#define SETTINGS_MIN_PID_KD           0
+#define SETTINGS_MAX_PID_KD           500
 
 typedef struct {
     int16_t setpoint_c;
@@ -35,6 +45,10 @@ typedef struct {
     uint8_t display_flip;
     uint8_t power_limit_w;
     int16_t standby_temp_c;
+    uint8_t language;
+    uint16_t pid_kp;
+    uint16_t pid_ki;
+    uint16_t pid_kd;
 } settings_values_t;
 
 void settings_load(settings_values_t *out);

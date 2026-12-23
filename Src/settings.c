@@ -9,7 +9,8 @@
 
 #define SETTINGS_FLASH_ADDR 0x08007F80u
 #define SETTINGS_MAGIC      0x43323130u /* "C210" */
-#define SETTINGS_VERSION    3u
+#define SETTINGS_VERSION    4u
+#define SETTINGS_VERSION_V3 3u
 #define SETTINGS_VERSION_V2 2u
 #define SETTINGS_VERSION_V1 1u
 
@@ -23,8 +24,13 @@ typedef struct {
     uint8_t display_flip;
     uint8_t power_limit_w;
     int16_t standby_temp_c;
-    uint16_t reserved0;
-    uint32_t reserved[26];
+    uint8_t language;
+    uint8_t reserved0;
+    uint16_t pid_kp;
+    uint16_t pid_ki;
+    uint16_t pid_kd;
+    uint16_t reserved1;
+    uint32_t reserved[24];
     uint16_t crc16;
     uint16_t pad;
 } settings_record_t;
@@ -79,7 +85,7 @@ static int v2_values_valid(const settings_values_t *v)
     return 1;
 }
 
-static int values_valid(const settings_values_t *v)
+static int v3_values_valid(const settings_values_t *v)
 {
     if (v2_values_valid(v) == 0) {
         return 0;
@@ -95,6 +101,31 @@ static int values_valid(const settings_values_t *v)
     return 1;
 }
 
+static int values_valid(const settings_values_t *v)
+{
+    if (v3_values_valid(v) == 0) {
+        return 0;
+    }
+    if (v->language > 1u) {
+        return 0;
+    }
+    if ((v->pid_kp < SETTINGS_MIN_PID_KP) || (v->pid_kp > SETTINGS_MAX_PID_KP)) {
+        return 0;
+    }
+    if ((v->pid_ki > SETTINGS_MAX_PID_KI) || (v->pid_kd > SETTINGS_MAX_PID_KD)) {
+        return 0;
+    }
+    return 1;
+}
+
+static void apply_v4_defaults(settings_values_t *v)
+{
+    v->language = SETTINGS_DEFAULT_LANGUAGE;
+    v->pid_kp = SETTINGS_DEFAULT_PID_KP;
+    v->pid_ki = SETTINGS_DEFAULT_PID_KI;
+    v->pid_kd = SETTINGS_DEFAULT_PID_KD;
+}
+
 void settings_defaults(settings_values_t *out)
 {
     out->setpoint_c = SETTINGS_DEFAULT_SETPOINT_C;
@@ -104,6 +135,7 @@ void settings_defaults(settings_values_t *out)
     out->display_flip = SETTINGS_DEFAULT_DISPLAY_FLIP;
     out->power_limit_w = SETTINGS_DEFAULT_POWER_LIMIT_W;
     out->standby_temp_c = SETTINGS_DEFAULT_STANDBY_TEMP_C;
+    apply_v4_defaults(out);
 }
 
 static void fill_record(const settings_values_t *in)
@@ -120,7 +152,11 @@ static void fill_record(const settings_values_t *in)
     g_record.display_flip = in->display_flip;
     g_record.power_limit_w = in->power_limit_w;
     g_record.standby_temp_c = in->standby_temp_c;
-    for (i = 0u; i < 26u; i++) {
+    g_record.language = in->language;
+    g_record.pid_kp = in->pid_kp;
+    g_record.pid_ki = in->pid_ki;
+    g_record.pid_kd = in->pid_kd;
+    for (i = 0u; i < 24u; i++) {
         g_record.reserved[i] = 0u;
     }
     g_record.crc16 = crc16_ccitt((const uint8_t *)&g_record,
@@ -154,13 +190,25 @@ void settings_load(settings_values_t *out)
         tmp.display_flip = flash->display_flip;
         tmp.power_limit_w = flash->power_limit_w;
         tmp.standby_temp_c = flash->standby_temp_c;
+        tmp.language = flash->language;
+        tmp.pid_kp = flash->pid_kp;
+        tmp.pid_ki = flash->pid_ki;
+        tmp.pid_kd = flash->pid_kd;
         if (values_valid(&tmp) == 0) {
             settings_defaults(out);
             return;
         }
+    } else if (flash->version == SETTINGS_VERSION_V3) {
+        tmp.sleep_timeout_s = flash->sleep_timeout_s;
+        tmp.display_flip = flash->display_flip;
+        tmp.power_limit_w = flash->power_limit_w;
+        tmp.standby_temp_c = flash->standby_temp_c;
+        if (v3_values_valid(&tmp) == 0) {
+            settings_defaults(out);
+            return;
+        }
+        apply_v4_defaults(&tmp);
     } else if (flash->version == SETTINGS_VERSION_V2) {
-        /* v2 had power_limit_pct in the power byte; drop it and use defaults
-           for the new watt limit and standby temperature. */
         tmp.sleep_timeout_s = flash->sleep_timeout_s;
         tmp.display_flip = flash->display_flip;
         if (v2_values_valid(&tmp) == 0) {
@@ -169,6 +217,7 @@ void settings_load(settings_values_t *out)
         }
         tmp.power_limit_w = SETTINGS_DEFAULT_POWER_LIMIT_W;
         tmp.standby_temp_c = SETTINGS_DEFAULT_STANDBY_TEMP_C;
+        apply_v4_defaults(&tmp);
     } else if (flash->version == SETTINGS_VERSION_V1) {
         if (base_values_valid(&tmp) == 0) {
             settings_defaults(out);
@@ -178,6 +227,7 @@ void settings_load(settings_values_t *out)
         tmp.display_flip = SETTINGS_DEFAULT_DISPLAY_FLIP;
         tmp.power_limit_w = SETTINGS_DEFAULT_POWER_LIMIT_W;
         tmp.standby_temp_c = SETTINGS_DEFAULT_STANDBY_TEMP_C;
+        apply_v4_defaults(&tmp);
     } else {
         settings_defaults(out);
         return;
