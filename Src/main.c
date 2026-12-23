@@ -13,7 +13,7 @@
 #define SETPOINT_MIN_C     50
 #define SETPOINT_MAX_C     300
 #define SETPOINT_STEP_C    10
-#define HEAT_TIMEOUT_MS    60000u
+#define HEAT_TIMEOUT_MS    120000u
 #define TEMP_TRIP_C        350
 #define VBUS_MIN_HEAT_MV   3500u
 #define KEY_LOCKOUT_MS     50u
@@ -86,6 +86,30 @@ static int can_heat(void)
 {
     return (g_sensors.ok != 0u) && (g_sensors.tip_open == 0u) &&
            (g_sensors.vbus_mv >= VBUS_MIN_HEAT_MV);
+}
+
+/* PID output is normalized to 5V power: out=1000 means 100% duty at 5V.
+   At higher VBUS, scale PWM duty by (5V/VBUS)^2 so loop gain and power
+   stay constant and keep the same 20% equivalent power ceiling. */
+static uint16_t duty_from_power_output(uint16_t out, uint16_t vbus_mv)
+{
+    uint32_t vd = ((uint32_t)vbus_mv + 50u) / 100u;
+    uint32_t max_duty = ((uint32_t)out * HEATER_PWM_PERIOD + 500u) / 1000u;
+    uint32_t scaled;
+
+    if (vd < 50u) {
+        vd = 50u;
+    } else if (vd > 300u) {
+        vd = 300u;
+    }
+    scaled = ((uint32_t)out * 3000u + (vd * vd) / 2u) / (vd * vd);
+    if (scaled > max_duty) {
+        scaled = max_duty;
+    }
+    if (scaled > HEATER_PWM_PERIOD) {
+        scaled = HEATER_PWM_PERIOD;
+    }
+    return (uint16_t)scaled;
 }
 
 static void update_debug(void)
@@ -283,7 +307,7 @@ int main(void)
                     uint16_t out = control_step(&g_control, g_setpoint_c,
                                                 g_sensors.tip_c_x10,
                                                 CONTROL_MAX_OUTPUT);
-                    uint16_t duty = (uint16_t)(((uint32_t)out * HEATER_PWM_PERIOD + 500u) / 1000u);
+                    uint16_t duty = duty_from_power_output(out, g_sensors.vbus_mv);
                     heater_set_duty(duty);
                 }
             } else {

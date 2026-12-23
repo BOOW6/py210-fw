@@ -10,15 +10,18 @@
   `BDTR.MOE` 默认关闭；PB0 空闲状态为低
 - 测温消隐：采样前清 `MOE`，等待 150 µs（`HEATER_BLANKING_US`）后再读 ADC，
   采样完成后按闭环输出恢复 PWM
-- 闭环 PID（`Src/control.c`）：100 ms 控制周期，整数 PID，输出 0..20% 占空比
-  （`CONTROL_MAX_OUTPUT=200`，0.1% 单位），默认设定 200°C，范围 50..300°C：
+- 闭环 PID（`Src/control.c`）：100 ms 控制周期，整数 PID，输出上限 `CONTROL_MAX_OUTPUT=200`
+  （0.1% 单位，按 5V 功率归一化）；默认设定 200°C，范围 50..300°C：
+  - 输出按 VBUS² 折算为实际 PWM 占空比：5V 下 0..20%，20V 下自动缩小到约 1/16
+    （最大约 1.25%），以保持不同输入电压下相同的环路增益和等效功率上限
   - 中键：开/关闭环加热
   - 右键：设定温度 +10°C
   - 左键：设定温度 -10°C
   - 未插头（PA3 开路饱和）、传感器失败或 VBUS < 3.5 V 时拒绝开启；
-    加热中检测到异常、温度 >= 350°C 或持续 60 s 自动关断
+    加热中检测到异常、温度 >= 350°C 或持续 120 s 自动关断
 - OLED 显示：`C210 PID 200 OFF/ON` / `T 21 D00% V4.86` / `A0000 M21 L0M0R0`
-  （`T` 烙铁温度、`D` 实际 PWM 占空比、`V` VBUS、`A` PA3 raw、`M` MCU 温度、`L/M/R` 按键）
+  （`T` 烙铁温度、`D` 实际 PWM 占空比整数百分比、`V` VBUS、`A` PA3 raw、`M` MCU 温度、`L/M/R` 按键；
+  20V 时实际占空比约 1%，屏幕显示 `D01%` 属正常）
 
 v1 手动 PWM 与测温已在 5V 实机验证；v2 闭环参数尚待实机验证和整定。
 
@@ -158,7 +161,7 @@ A0000 T23 M23
   - `g_dbg_u10_level = 1`（U10 常闭高电平）
 - 构建尺寸（v0 u8g2）：debug RAM 1824 B / Flash 9220 B；release RAM 1824 B / Flash 8460 B。
   v1 加入 TIM1 加热与消隐后：debug RAM 1848 B / Flash 10892 B；release RAM 1848 B / Flash 9908 B。
-  v2 加入 PID 闭环后：debug RAM 1896 B / Flash 11288 B；release RAM 1896 B / Flash 10280 B。
+  v2 加入 PID 闭环后：debug RAM 1896 B / Flash 11380 B；release RAM 1896 B / Flash 10364 B。
 - 确认 PB0 输出低，RCC_ICSCR=0x015892fc（24 MHz trim 正确）。
 - OLED 对应显示应为：
   `C210 BRINGUP V0` / `V4.86 L0M0R0U1` / `A4077 TOPN M23`。
