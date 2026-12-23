@@ -4,16 +4,13 @@
     {
       "type": "mcu-debug",
       "request": "launch",
-      "name": "Debug (OpenOCD, debug build)",
-      "servertype": "openocd",
+      "name": "Debug (pyOCD, debug build)",
+      "servertype": "pyocd",
+      "targetId": "py32f002ax5",
       "cwd": "${workspaceFolder}",
       "executable": "${workspaceFolder}/build/debug/c210.elf",
-      "serverpath": "openocd",
-      "configFiles": [
-        "${workspaceFolder}/openocd/cmsis-dap.cfg",
-        "${workspaceFolder}/openocd/py32f002a.cfg"
-      ],
-      "searchDir": ["${workspaceFolder}/openocd"],
+      "serverpath": "pyocd",
+      "cmsisPack": "${workspaceFolder}/third_party/py32/pyocd/Puya.PY32F002A_DFP.pack",
       "gdbPath": "arm-none-eabi-gdb",
       "toolchainPrefix": "arm-none-eabi",
       "preConnectCommands": ["set mem inaccessible-by-default off"],
@@ -24,16 +21,13 @@
     {
       "type": "mcu-debug",
       "request": "launch",
-      "name": "Debug (OpenOCD, release build)",
-      "servertype": "openocd",
+      "name": "Debug (pyOCD, release build)",
+      "servertype": "pyocd",
+      "targetId": "py32f002ax5",
       "cwd": "${workspaceFolder}",
       "executable": "${workspaceFolder}/build/release/c210.elf",
-      "serverpath": "openocd",
-      "configFiles": [
-        "${workspaceFolder}/openocd/cmsis-dap.cfg",
-        "${workspaceFolder}/openocd/py32f002a.cfg"
-      ],
-      "searchDir": ["${workspaceFolder}/openocd"],
+      "serverpath": "pyocd",
+      "cmsisPack": "${workspaceFolder}/third_party/py32/pyocd/Puya.PY32F002A_DFP.pack",
       "gdbPath": "arm-none-eabi-gdb",
       "toolchainPrefix": "arm-none-eabi",
       "preConnectCommands": ["set mem inaccessible-by-default off"],

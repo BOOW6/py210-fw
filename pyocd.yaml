@@ -1,0 +1,17 @@
+# pyOCD configuration for the C210 firmware (PY32F002Ax5).
+# pyOCD reads this file from the project directory (fw/).
+# The minimal CMSIS pack below carries the PY32 flash algorithm (FLM) and SVD.
+
+target_override: py32f002ax5
+
+pack:
+  - third_party/py32/pyocd/Puya.PY32F002A_DFP.pack
+
+frequency: 1000000
+resume_on_disconnect: true
+
+# On this board a hardware/SYSRESETREQ reset samples the shared BOOT0 pin and
+# can land in the PY32 BootROM (PC 0x1fff...). Use an emulated core reset so
+# the CPU restarts from the flash vector table after programming/reset.
+load.post_reset: emulated
+reset_type: emulated

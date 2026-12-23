@@ -25,10 +25,13 @@
    连续加热 10 分钟强制关断；传感器失败/跳变、强输出无温升、关断后升温的检测见 `main.c`，
    不得删除或放宽到失效。
 5. **Flash 布局不可占用**：设置页在 `0x08007F80`（128 B，`settings.c`）；统计页在 `0x08007E80`、`0x08007F00`
-   （`stats.c`）；链接脚本有 `ASSERT` 防止代码越界。普通 `program` 烧录会保留配置页，整片擦除会恢复默认。
-6. **烧录只用自己的 OpenOCD 配置**：`openocd/cmsis-dap.cfg` + `openocd/py32f002a.cfg`（含出厂 24 MHz trim）。
-   只使用本仓库 `openocd/` 配置与 CMake `flash` 目标；**禁止使用来源不明的解锁/一键烧录工具或其他型号的固件包**
-   （可能解锁 RDP、整片擦除或写入不兼容固件，导致芯片无法恢复）。
+   （`stats.c`）；链接脚本有 `ASSERT` 防止代码越界；`flash` 目标使用 `-e sector` 只擦除固件扇区，会保留配置页/统计页，
+   整片擦除会恢复默认。
+6. **烧录只通过 pyOCD + 仓库内 CMSIS pack**：使用 `pyocd.yaml` / `third_party/py32/pyocd/Puya.PY32F002A_DFP.pack`
+   （目标 `py32f002ax5`，FLM 取自 Puya MDK DFP 1.2.6，32 KB 映射），`flash` 目标带 `-e sector`
+   只擦除固件扇区，保留配置页/统计页；**禁止 `pyocd erase --chip`**（会恢复默认设置并清空统计）；
+   禁止使用来源不明的解锁/一键烧录工具或其他型号固件。本仓库不提供 OpenOCD 配置，也不将 OpenOCD
+   作为支持路径（如用户坚持使用，需自行从 Puya 官网获取支持 PY32 的版本并自行配置）。
 
 ## 构建 / 首次配置 / 烧录
 
@@ -39,17 +42,24 @@ python tools/fetch_font.py                 # 从上游下载 Fusion Pixel BDF（
 # 日常构建：
 cmake --preset debug && cmake --build --preset debug       # build/debug/c210.elf/.hex/.bin/.map
 cmake --preset release && cmake --build --preset release
-cmake --build --preset debug --target flash                # 烧录（也可 release）
+cmake --build --preset debug --target flash                # pyOCD 烧录（也可 release）
+
+# 或直接（仓库根的 pyocd.yaml 已配置 target/pack/frequency/reset）：
+# pyocd flash -e sector build/debug/c210.elf
 ```
 
 - 依赖：CMake ≥3.25、Ninja、GNU Arm GCC（`cmake/gnu-arm-none-eabi.cmake` 自动探测，可用
-  `-DARM_GNU_TOOLCHAIN_DIR=` 指定）、Python 3；OpenOCD 在 PATH、环境变量 `OPENOCD_EXECUTABLE`
-  或 `-DOPENOCD_EXECUTABLE=`（缺失时仅禁用 flash/reset/halt 目标，不影响编译）。
+  `-DARM_GNU_TOOLCHAIN_DIR=` 指定）、Python 3；烧录需 `pyocd`（`pip install pyocd`，PATH 中、环境变量
+  `PYOCD_EXECUTABLE` 或 `-DPYOCD_EXECUTABLE=`；缺失时仅禁用 flash/reset/halt 目标，不影响编译）。
+- 烧录目标使用 `third_party/py32/pyocd/Puya.PY32F002A_DFP.pack`（`-e sector`，保留配置/统计页）；
+  该最小 pack 的 Flash 算法/SVD 来自 Puya MDK DFP 1.2.6（`CMSIS/Flash/PY061xx_32.FLM`，32 KB Flash 映射）。
+- 本板 SYSRESETREQ 会进 PY32 BootROM（`PC=0x1fff...`）；`pyocd.yaml` 已设 `load.post_reset: emulated` 与
+  `reset_type: emulated`，CMake flash/reset 目标也显式传入 emulated reset，确保烧录/复位后从 Flash 启动。
 - PY32 SDK 最小子集已入库 `third_party/py32/PY32F0xx_Firmware_V1.5.0/`（`-DPY32_FW_ROOT=` 可覆盖）；
   u8g2 为上游 submodule；Fusion BDF 不入库，由 `tools/fetch_font.py` 下载到
   `third_party/fusion-pixel-font/`（`-DFUSION_FONT_BDF=` 可覆盖）。
-- `.vscode/tasks.json` 通过 CMake 目标 flash/reset/halt 调用 OpenOCD；`launch.json` 使用 PATH 中的
-  `openocd`/`arm-none-eabi-gdb`。
+- `.vscode/tasks.json` 通过 CMake 目标 flash/reset/halt 调用 pyOCD；`launch.json` 使用 pyOCD（`targetId: py32f002ax5`、
+  `cmsisPack` 指向仓库内 pack）及 PATH 中的 `pyocd`/`arm-none-eabi-gdb`。
 - **没有自动化测试**。验证方式 = debug/release 构建通过（无警告）+ SWD 读遥测变量 + 用户实机反馈。
 
 ## 字库生成（统一字库）

@@ -2,7 +2,7 @@
 
 本工程是 C210 便携烙铁的正式固件工程，使用厂商
 `third_party/py32/PY32F0xx_Firmware_V1.5.0`（最小子集）的 **LL 库**（`USE_FULL_LL_DRIVER`）构建，
-采用 **VS Code + CMake + Ninja + GNU Arm GCC + mcu-debug + OpenOCD**，不依赖 EIDE。
+采用 **VS Code + CMake + Ninja + GNU Arm GCC + mcu-debug + pyOCD**，不依赖 EIDE。
 
 当前阶段：**Bring-up v2（5V 限流闭环控温）** —— PB0 上电默认关闭，未插烙铁头时禁止开启加热：
 
@@ -113,7 +113,7 @@ fw/
 ├─ startup/              # 厂商 GCC 启动文件（去掉未使用的 __libc_init_array 调用）
 ├─ Src/system_py32f0xx.c # 厂商 CMSIS SystemInit/SystemCoreClock
 ├─ ld/py32f002ax5.ld     # 厂商链接脚本，FLASH 改为实际 32 KB
-├─ openocd/              # cmsis-dap.cfg + 精简 py32f002a.cfg（仅保留 SWD 连接与 24 MHz trim）
+├─ pyocd.yaml            # pyOCD 配置（target_override: py32f002ax5、pack、SWD 频率）
 ├─ third_party/u8g2/     # u8g2 Git submodule（来自原仓库，需初始化）
 ├─ third_party/py32/     # PY32F0xx Firmware V1.5.0 最小子集（入库，不再依赖外部 SDK）
 ├─ third_party/fusion-pixel-font/ # 首次构建前由 tools/fetch_font.py 下载（不入库）
@@ -128,7 +128,7 @@ fw/
 
 必需：CMake ≥ 3.25、Ninja、GNU Arm GCC（CubeCLT 或官方包；`cmake/gnu-arm-none-eabi.cmake` 自动探测，
 也可用 `-DARM_GNU_TOOLCHAIN_DIR=<bin>` 指定）、Python 3、Git。
-可选：OpenOCD（在 PATH 上，或 `-DOPENOCD_EXECUTABLE=<path>`）与 CMSIS-DAP 探针（WCH-LinkE）用于烧录/调试；
+可选：pyOCD（`pip install pyocd`，在 PATH 上或 `-DPYOCD_EXECUTABLE=<path>`）与 CMSIS-DAP 探针（WCH-LinkE）用于烧录/调试；
 VS Code 调试另需 `mcu-debug.mcu-debug` 等扩展（见 `.vscode/extensions.json`）。
 
 全新克隆后一次性步骤：
@@ -148,12 +148,15 @@ cmake --preset debug && cmake --build --preset debug
 cmake --preset release && cmake --build --preset release
 ```
 
-- 烧录：`cmake --build --preset debug --target flash`（需 OpenOCD 在 PATH 或 `-DOPENOCD_EXECUTABLE=...`；找不到时仅禁用 flash/reset/halt 目标，不影响编译）。
-- 无需修改 `.vscode` 中的工具路径：`tasks.json` 通过 CMake 目标调用 OpenOCD；`launch.json` 使用 PATH 中的
-  `openocd`/`arm-none-eabi-gdb`（若未在 PATH，请将工具链与 OpenOCD 加入 PATH 或手动改为本机绝对路径）。
+- 烧录：`cmake --build --preset debug --target flash`（需 pyOCD 在 PATH 或 `-DPYOCD_EXECUTABLE=...`；找不到时仅禁用 flash/reset/halt 目标，不影响编译）。
+  目标使用仓库内最小 CMSIS pack `third_party/py32/pyocd/Puya.PY32F002A_DFP.pack`（FLM/SVD 取自 Puya MDK DFP 1.2.6，
+  `PY061xx_32.FLM`，32 KB 映射）且 `-e sector` 只擦除固件扇区，保留配置页/统计页。
+- 无需修改 `.vscode` 中的工具路径：`tasks.json` 通过 CMake 目标调用 pyOCD；`launch.json` 使用 PATH 中的
+  `pyocd`/`arm-none-eabi-gdb`（若未在 PATH，请将工具链与 pyOCD 加入 PATH 或手动改为本机绝对路径）。
 - 供应商 SDK 已以最小子集入库（`third_party/py32/`，来源 PY32F0xx Firmware V1.5.0），无需外部 SDK 目录；
   如需改用其他版本可用 `-DPY32_FW_ROOT=<path>` 覆盖。
-- 其他调试点：首次烧录前确认芯片配置页位于 `0x08007F80`（默认普通 program 不会擦除）。
+- 其他调试点：首次烧录前确认芯片配置页位于 `0x08007F80`（`flash` 目标使用 `-e sector` 只擦除固件扇区，会保留配置页/统计页；勿整片擦除）。
+- 注意：本板 SYSRESETREQ 复位可能进 PY32 BootROM（`PC=0x1fff...`）；`pyocd.yaml` 使用 `load.post_reset: emulated` 与 `reset_type: emulated`，CMake flash/reset 目标也显式传入。
 
 ## 构建
 
@@ -171,12 +174,11 @@ cmake --build --preset release
 
 - `Ctrl+Shift+B`：默认执行 `CMake: build (debug)`。
 - `Tasks: Run Task`：可执行 configure/build/clean，以及
-  `OpenOCD: flash (debug/release)`、`OpenOCD: reset/run`、`OpenOCD: halt`。
-- `F5`：`Debug (OpenOCD, debug build)`，mcu-debug 会启动 OpenOCD
-  （`openocd/cmsis-dap.cfg` + `openocd/py32f002a.cfg`），连接 GDB 到
-  `main`，并加载厂商 `py32f002axx.svd` 供外设寄存器查看。
-- PY32F002A 没有内置 pyOCD target，本工程使用 OpenOCD + CMSIS-DAP 配置
-  （reset 时用出厂 24 MHz trim 写 RCC_ICSCR）。
+  `pyOCD: flash (debug/release)`、`pyOCD: reset/run`、`pyOCD: halt`。
+- `F5`：`Debug (pyOCD, debug build)`，mcu-debug 启动 pyOCD（target `py32f002ax5` +
+  仓库内 CMSIS pack），连接 GDB 到 `main`，并加载厂商 `py32f002axx.svd` 供外设寄存器查看。
+- PY32F002A 没有 pyOCD 内置 target，本仓库通过最小 CMSIS pack（`third_party/py32/pyocd/`）提供
+  目标描述与 Flash 算法；本仓库不提供 OpenOCD 配置（若需 OpenOCD，请自行从 Puya 官网获取支持 PY32 的版本）。
 
 ## 调试变量
 
@@ -228,7 +230,7 @@ A0000 T23 M23
 
 ## v0 首次实机验证（2026-12-23）
 
-- 烧录 `build/debug/c210.elf` 校验通过（OpenOCD + WCH-LinkE）。
+- 烧录 `build/debug/c210.elf` 校验通过（当时使用 OpenOCD + WCH-LinkE；现已改用 pyOCD + CMSIS pack）。
 - u8g2 切换后重新烧录并运行，SWD 读取调试变量：
   - `g_dbg_display_ok = 1`（u8g2 + CH1115 兼容层 I2C ACK/初始化/刷屏成功）
   - `g_dbg_sensor_ok = 1`

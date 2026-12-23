@@ -80,7 +80,8 @@
   可用 `-DARM_GNU_TOOLCHAIN_DIR=<bin>` 或环境变量指定）
 - Python 3（构建时生成中文子集字库）
 - Git（用于克隆 u8g2 子模块，来源：<https://github.com/olikraus/u8g2.git>）
-- 烧录/调试：OpenOCD（PATH 中或 `-DOPENOCD_EXECUTABLE=<path>`）与 CMSIS-DAP 探针
+- 烧录/调试：`pyocd`（`pip install pyocd`，在 PATH 中或 `-DPYOCD_EXECUTABLE=<path>`）+ CMSIS-DAP 探针（如 WCH-LinkE）
+- 可选：若坚持使用 OpenOCD，请自行从 Puya 官网获取支持 PY32 的定制版 OpenOCD 并自行准备配置（本仓库不提供 OpenOCD 配置，上游/xpack OpenOCD 不含 PY32 flash 驱动）
 - 可选：VS Code + `mcu-debug.mcu-debug` / `ms-vscode.cpptools` / `ms-vscode.cmake-tools`
 
 ### 首次构建
@@ -104,16 +105,33 @@ cmake --preset release && cmake --build --preset release
 ### 烧录与调试
 
 ```bash
-# OpenOCD 在 PATH 中，或配置时传入 -DOPENOCD_EXECUTABLE=<path/to/openocd>
-cmake --build --preset debug --target flash      # 编译并烧录 debug 固件
+# pyOCD 在 PATH 中，或配置时传入 -DPYOCD_EXECUTABLE=<path/to/pyocd>
+cmake --build --preset debug --target flash      # 编译并用 pyOCD 烧录 debug 固件
 cmake --build --preset debug --target halt       # halt
 cmake --build --preset debug --target reset      # reset run
 ```
 
-- 仅使用仓库内 `openocd/cmsis-dap.cfg` + `openocd/py32f002a.cfg`（含出厂 24 MHz trim）。
-- 未找到 OpenOCD 时会禁用 flash/reset/halt 目标，不影响编译。
-- VS Code：`Ctrl+Shift+B` 默认构建；`Tasks: Run Task` 可选 configure/build/flash/reset/halt；
-  `F5` 使用 mcu-debug（`openocd`、`arm-none-eabi-gdb` 需在 PATH 中）。
+也可直接调用 pyOCD（仓库根目录下的 `pyocd.yaml` 已配置目标/频率）：
+
+```bash
+pyocd flash -e sector -O load.post_reset=emulated -f 1000000 --target py32f002ax5 \
+    --pack third_party/py32/pyocd/Puya.PY32F002A_DFP.pack build/debug/c210.elf
+```
+
+- 目标支持来自仓库内最小 CMSIS pack `third_party/py32/pyocd/Puya.PY32F002A_DFP.pack`：
+  Flash 算法与 SVD 取自 Puya `Puya.PY32F0xx_DFP.1.2.6.pack`（MDK pack）中的
+  `CMSIS/Flash/PY061xx_32.FLM`，pdsc 映射为 32 KB Flash。
+- 本机板子的硬件/SYSRESETREQ 复位会采样共享 BOOT0 引脚并可能落入 PY32 BootROM（`PC=0x1fff...`），
+  因此烧录后/复位使用 **emulated reset**（`pyocd.yaml` 已配置 `load.post_reset: emulated`、
+  `reset_type: emulated`；CMake 目标也显式传入），让 CPU 从 Flash 向量表重新启动。
+- `flash` 目标显式使用 `-e sector`（只擦除固件覆盖的扇区），保留 Flash 末尾的配置页与统计页；
+  **不要整片擦除**（`pyocd erase --chip` 会恢复默认设置并清空统计）。
+- 未找到 pyOCD 时会禁用 flash/reset/halt 目标，不影响编译。
+- **OpenOCD**：本仓库不再包含 OpenOCD 配置，也不将 OpenOCD 作为支持路径。如确需 OpenOCD，请自行从
+  Puya 官网获取支持 PY32 的定制版本（含 `py32f002a` flash 驱动；xpack/上游 OpenOCD 不支持）并自行编写配置。
+- VS Code：`Ctrl+Shift+B` 默认构建；`Tasks: Run Task` 可选 configure/build/clean 以及
+  `pyOCD: flash (debug/release)`、`pyOCD: reset/run`、`pyOCD: halt`；
+  `F5` 使用 mcu-debug + pyOCD（`pyocd`、`arm-none-eabi-gdb` 需在 PATH 中）。
 - 调试要点：`g_dbg_*` 遥测变量地址随构建变化，可用
   `arm-none-eabi-nm -n build/debug/c210.elf | grep g_dbg` 查看；
   固件在调试 halt 时通过 DBGMCU 冻结 IWDG（正常运行仍为约 1 s 看门狗）。
@@ -128,7 +146,7 @@ fw/
 ├─ cmake/                # GNU Arm 工具链探测
 ├─ ld/py32f002ax5.ld     # 链接脚本（32 KB Flash / 3 KB RAM；统计页/配置页保护区）
 ├─ startup/              # 启动文件
-├─ openocd/              # OpenOCD 配置（CMSIS-DAP + PY32F002A）
+├─ pyocd.yaml            # pyOCD 配置（目标 py32f002ax5、pack、SWD 频率）
 ├─ tools/
 │  ├─ gen_ui_font.py     # 构建前生成统一字库子集（ASCII: u8g2 6x10；汉字: Fusion Pixel）
 │  ├─ fetch_font.py      # 从上游下载 Fusion Pixel BDF（首次构建前运行一次）
@@ -136,6 +154,7 @@ fw/
 ├─ third_party/
 │  ├─ u8g2/              # u8g2 上游 submodule（仅编译核心 csrc；OLED 图形缓冲/绘制）
 │  └─ py32/              # PY32F0xx Firmware V1.5.0 最小子集（LL 头文件/4 个 LL .c/SVD）
+│     └─ pyocd/          # 最小 CMSIS-Pack（FLM 取自 Puya MDK DFP，供 pyOCD 烧录）
 ├─ docs/README_DEV.md    # 详细开发、实测与交接记录
 ├─ AGENTS.md             # 开发/AI agent 工作指南（含安全约束与调试 gotcha）
 ├─ CMakeLists.txt

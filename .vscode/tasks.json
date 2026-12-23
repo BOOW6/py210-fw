@@ -44,7 +44,7 @@
       "problemMatcher": []
     },
     {
-      "label": "OpenOCD: flash (debug)",
+      "label": "pyOCD: flash (debug)",
       "type": "shell",
       "command": "cmake",
       "args": ["--build", "--preset", "debug", "--target", "flash"],
@@ -52,7 +52,7 @@
       "problemMatcher": []
     },
     {
-      "label": "OpenOCD: flash (release)",
+      "label": "pyOCD: flash (release)",
       "type": "shell",
       "command": "cmake",
       "args": ["--build", "--preset", "release", "--target", "flash"],
@@ -60,7 +60,7 @@
       "problemMatcher": []
     },
     {
-      "label": "OpenOCD: reset/run",
+      "label": "pyOCD: reset/run",
       "type": "shell",
       "command": "cmake",
       "args": ["--build", "--preset", "debug", "--target", "reset"],
@@ -68,7 +68,7 @@
       "problemMatcher": []
     },
     {
-      "label": "OpenOCD: halt",
+      "label": "pyOCD: halt",
       "type": "shell",
       "command": "cmake",
       "args": ["--build", "--preset", "debug", "--target", "halt"],

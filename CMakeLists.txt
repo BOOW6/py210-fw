@@ -23,9 +23,6 @@ set(U8G2_ROOT
 set(C210_LINKER_SCRIPT
     "${CMAKE_CURRENT_SOURCE_DIR}/ld/py32f002ax5.ld"
     CACHE FILEPATH "Linker script")
-set(C210_OPENOCD_EXE
-    ""
-    CACHE FILEPATH "OpenOCD executable (empty: search PATH / OPENOCD_EXECUTABLE env)")
 
 set(CMAKE_C_STANDARD          11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -196,45 +193,53 @@ add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
     COMMENT "Generating .hex/.bin and size report")
 
 # ---------------------------------------------------------------------------
-# OpenOCD helper targets (flash / reset / halt)
+# pyOCD helper targets (flash / reset / halt)
 # ---------------------------------------------------------------------------
-if(NOT OPENOCD_EXECUTABLE)
-    if(C210_OPENOCD_EXE AND EXISTS "${C210_OPENOCD_EXE}")
-        set(OPENOCD_EXECUTABLE "${C210_OPENOCD_EXE}")
-    elseif(DEFINED ENV{OPENOCD_EXECUTABLE} AND EXISTS "$ENV{OPENOCD_EXECUTABLE}")
-        set(OPENOCD_EXECUTABLE "$ENV{OPENOCD_EXECUTABLE}")
+set(PYOCD_EXECUTABLE "" CACHE FILEPATH "pyOCD executable (empty: PATH, then python -m pyocd)")
+set(PY32_PYOCD_PACK
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/py32/pyocd/Puya.PY32F002A_DFP.pack")
+set(_PYOCD_CMD "")
+if(PYOCD_EXECUTABLE)
+    set(_PYOCD_CMD "${PYOCD_EXECUTABLE}")
+elseif(DEFINED ENV{PYOCD_EXECUTABLE} AND EXISTS "$ENV{PYOCD_EXECUTABLE}")
+    set(_PYOCD_CMD "$ENV{PYOCD_EXECUTABLE}")
+else()
+    find_program(_PYOCD_PROGRAM NAMES pyocd pyocd.exe)
+    if(_PYOCD_PROGRAM)
+        set(_PYOCD_CMD "${_PYOCD_PROGRAM}")
     else()
-        find_program(OPENOCD_EXECUTABLE
-            NAMES openocd openocd.exe)
+        execute_process(
+            COMMAND ${Python3_EXECUTABLE} -m pyocd --version
+            RESULT_VARIABLE _PYOCD_MODULE_RESULT
+            OUTPUT_QUIET ERROR_QUIET)
+        if(_PYOCD_MODULE_RESULT EQUAL 0)
+            set(_PYOCD_CMD "${Python3_EXECUTABLE}" "-m" "pyocd")
+        endif()
     endif()
 endif()
 
-if(OPENOCD_EXECUTABLE)
-    set(OPENOCD_COMMON
-        -f "${CMAKE_CURRENT_SOURCE_DIR}/openocd/cmsis-dap.cfg"
-        -f "${CMAKE_CURRENT_SOURCE_DIR}/openocd/py32f002a.cfg")
-
+if(_PYOCD_CMD)
     add_custom_target(flash
-        COMMAND ${OPENOCD_EXECUTABLE} ${OPENOCD_COMMON}
-                -c "init" -c "reset halt"
-                -c "program $<TARGET_FILE:${PROJECT_NAME}> verify reset"
-                -c "shutdown"
+        COMMAND ${_PYOCD_CMD} flash -e sector -O load.post_reset=emulated
+                --target py32f002ax5 --pack "${PY32_PYOCD_PACK}" -f 1000000
+                "$<TARGET_FILE:${PROJECT_NAME}>"
         DEPENDS ${PROJECT_NAME}
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-        COMMENT "Flashing ${PROJECT_NAME}.elf with OpenOCD")
+        COMMENT "Flashing ${PROJECT_NAME}.elf with pyOCD")
 
     add_custom_target(reset
-        COMMAND ${OPENOCD_EXECUTABLE} ${OPENOCD_COMMON}
-                -c "init" -c "reset run" -c "shutdown"
+        COMMAND ${_PYOCD_CMD} reset -m emulated
+                --target py32f002ax5 --pack "${PY32_PYOCD_PACK}" -f 1000000
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-        COMMENT "Resetting target with OpenOCD")
+        COMMENT "Resetting target with pyOCD")
 
     add_custom_target(halt
-        COMMAND ${OPENOCD_EXECUTABLE} ${OPENOCD_COMMON}
-                -c "init" -c "halt" -c "shutdown"
+        COMMAND ${_PYOCD_CMD} commander
+                --target py32f002ax5 --pack "${PY32_PYOCD_PACK}" -f 1000000
+                -c "halt" -c "exit"
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-        COMMENT "Halting target with OpenOCD")
+        COMMENT "Halting target with pyOCD")
 else()
-    message(STATUS "OpenOCD not found: flash/reset/halt targets disabled "
-                   "(put openocd on PATH or pass -DOPENOCD_EXECUTABLE=<path>)")
+    message(STATUS "pyOCD not found: flash/reset/halt targets disabled "
+                   "(pip install pyocd, or pass -DPYOCD_EXECUTABLE=<path>)")
 endif()
