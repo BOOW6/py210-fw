@@ -1,0 +1,76 @@
+#include "control.h"
+
+/* Output is in 0.1% units (1000 = 100% duty); 200 = 20%. */
+#define CONTROL_KP 25
+#define CONTROL_KI 100
+#define CONTROL_KD 50
+
+void control_reset(control_t *ctrl)
+{
+    ctrl->integral = 0;
+    ctrl->temp_filt_x10 = 0;
+    ctrl->prev_temp_x10 = 0;
+    ctrl->last_p = 0;
+    ctrl->last_i = 0;
+    ctrl->last_d = 0;
+    ctrl->last_out = 0;
+    ctrl->initialized = 0u;
+}
+
+uint16_t control_step(control_t *ctrl, int16_t setpoint_c,
+                      int16_t temp_x10, uint16_t max_out)
+{
+    int32_t temp_filt;
+    int32_t e10;
+    int32_t dt10;
+    int32_t p;
+    int32_t d;
+    int32_t out;
+
+    if (ctrl->initialized == 0u) {
+        ctrl->temp_filt_x10 = temp_x10;
+        ctrl->prev_temp_x10 = temp_x10;
+        ctrl->initialized = 1u;
+    } else {
+        ctrl->temp_filt_x10 += (temp_x10 - ctrl->temp_filt_x10) / 4;
+    }
+
+    temp_filt = ctrl->temp_filt_x10;
+    e10 = (int32_t)setpoint_c * 10 - temp_filt;
+    dt10 = temp_filt - ctrl->prev_temp_x10;
+    ctrl->prev_temp_x10 = temp_filt;
+
+    p = (CONTROL_KP * e10) / 10;
+    d = -(CONTROL_KD * dt10) / 10;
+
+    if ((e10 > 60) || (e10 < -60)) {
+        ctrl->integral = 0;
+        out = p + d;
+    } else {
+        int32_t delta = (CONTROL_KI * e10) / 1000;
+        int32_t next = ctrl->integral + delta;
+
+        if (next < 0) {
+            next = 0;
+        } else if (next > (int32_t)max_out) {
+            next = (int32_t)max_out;
+        }
+        if ((e10 > 0) && ((p + ctrl->integral) >= (int32_t)max_out)) {
+            next = ctrl->integral;
+        }
+        ctrl->integral = next;
+        out = p + d + ctrl->integral;
+    }
+
+    if (out < 0) {
+        out = 0;
+    } else if (out > (int32_t)max_out) {
+        out = (int32_t)max_out;
+    }
+
+    ctrl->last_p = p;
+    ctrl->last_i = ctrl->integral;
+    ctrl->last_d = d;
+    ctrl->last_out = out;
+    return (uint16_t)out;
+}

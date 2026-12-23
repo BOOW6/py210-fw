@@ -14,6 +14,7 @@ typedef struct {
     uint16_t vbus_mv;
     int16_t mcu_c;
     int16_t tip_c;
+    int16_t tip_c_x10;
     uint8_t tip_open;
     uint8_t ok;
     uint32_t error_count;

@@ -126,6 +126,7 @@ void sensors_poll(sensors_state_t *state)
     int32_t mcu_mv;
     int32_t mcu_c;
     int32_t tip_c;
+    int32_t tip_x10;
 
     ok &= read_average(LL_ADC_CHANNEL_3, 8u, 3u, &pa3);
     ok &= read_average(LL_ADC_CHANNEL_4, 4u, 2u, &pa4);
@@ -152,10 +153,17 @@ void sensors_poll(sensors_state_t *state)
     if (pa3 > 3800u) {
         state->tip_open = 1u;
         state->tip_c = 0;
+        state->tip_c_x10 = 0;
     } else {
         state->tip_open = 0u;
-        tip_c = mcu_c + (((int32_t)pa3 * 51) + 50) / 100;
+        tip_x10 = (mcu_c * 10) + ((((int32_t)pa3 * 51) + 5) / 10);
+        if (tip_x10 >= 0) {
+            tip_c = (tip_x10 + 5) / 10;
+        } else {
+            tip_c = (tip_x10 - 5) / 10;
+        }
         state->tip_c = (int16_t)tip_c;
+        state->tip_c_x10 = (int16_t)tip_x10;
     }
     state->ok = 1u;
 }

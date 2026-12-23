@@ -47,6 +47,7 @@ set(APP_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/u8g2_font_6x10_tr.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/input.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/heater.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Src/control.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/sensors.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/py32f0xx_it.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/main.c")

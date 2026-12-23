@@ -4,23 +4,33 @@
 `../PY32/PY32F0xx_Firmware_V1.5.0` 的 **LL 库**（`USE_FULL_LL_DRIVER`）构建，
 采用 **VS Code + CMake + Ninja + GNU Arm GCC + mcu-debug + OpenOCD**，不依赖 EIDE。
 
-当前阶段：**Bring-up v1（5V 限流 PWM 加热与测温联调准备）** —— PB0 上电默认关闭，
-未插烙铁头时禁止开启加热；已完成不依赖插头的代码与安全验证：
+当前阶段：**Bring-up v2（5V 限流闭环控温）** —— PB0 上电默认关闭，未插烙铁头时禁止开启加热：
 
 - TIM1_CH2N（PB0 AF2）20 kHz PWM（`PSC=0, ARR=1199`，`CCR2=1200-duty`），
   `BDTR.MOE` 默认关闭；PB0 空闲状态为低
 - 测温消隐：采样前清 `MOE`，等待 150 µs（`HEATER_BLANKING_US`）后再读 ADC，
-  采样完成后按加热请求与安全条件恢复 PWM
-- 手动 PWM 联调模式（需插入烙铁头后才允许开启，上限 20%，60 s 自动关断）：
-  - 中键：开/关加热
-  - 右键：占空比 +5%（0→5→10→15→20%）
-  - 左键：占空比 -5%
+  采样完成后按闭环输出恢复 PWM
+- 闭环 PID（`Src/control.c`）：100 ms 控制周期，整数 PID，输出 0..20% 占空比
+  （`CONTROL_MAX_OUTPUT=200`，0.1% 单位），默认设定 200°C，范围 50..300°C：
+  - 中键：开/关闭环加热
+  - 右键：设定温度 +10°C
+  - 左键：设定温度 -10°C
   - 未插头（PA3 开路饱和）、传感器失败或 VBUS < 3.5 V 时拒绝开启；
-    加热中一旦检测到未插头/传感器失败立即关闭
-- OLED 显示：`C210 HEAT V1 OFF/ON` / `V5.06 L0M0R0U1` / `D05% T20 M23`
+    加热中检测到异常、温度 >= 350°C 或持续 60 s 自动关断
+- OLED 显示：`C210 PID 200 OFF/ON` / `T 21 D00% V4.86` / `A0000 M21 L0M0R0`
+  （`T` 烙铁温度、`D` 实际 PWM 占空比、`V` VBUS、`A` PA3 raw、`M` MCU 温度、`L/M/R` 按键）
 
-**当前尚未进行插头后的实际 PWM 加热/闭环测试**；下一步需要插入 C210 烙铁头，
-在 5V 限流电源下验证手动占空比加热与测温，再加入闭环控制。
+v1 手动 PWM 与测温已在 5V 实机验证；v2 闭环参数尚待实机验证和整定。
+
+## v1 手动 PWM 联调实测（2026-12-24，5V 限流 USB）
+
+- 屏幕显示正确；插入烙铁头后 `TOPN` 变为 `T 21`，`T` 与 `M` 同步变化。
+- USB 电流计：关闭 PWM 时 VBUS=5.03 V、电流 0.00 A；
+  - 5%：0.07 A，60 s 约 85°C
+  - 10%：0.16 A，60 s 约 150°C
+  - 15%：0.22 A，十几秒约 200°C
+  - 20%：0.28 A，十几秒约 270°C
+- 占空比—电流近似线性，20% 上限已能覆盖 200°C 附近闭环并留有余量。
 
 ## Bring-up v0 验证内容（已完成）
 
@@ -57,8 +67,8 @@
 
 ```text
 fw/
-├─ Inc/                  # board/display/heater/input/sensors/py32f0xx_it 头文件
-├─ Src/                  # main.c、board.c、display.c、heater.c、input.c、sensors.c、py32f0xx_it.c
+├─ Inc/                  # board/control/display/heater/input/sensors/py32f0xx_it 头文件
+├─ Src/                  # main.c、board.c、control.c、display.c、heater.c、input.c、sensors.c、py32f0xx_it.c
 ├─ startup/              # 厂商 GCC 启动文件（去掉未使用的 __libc_init_array 调用）
 ├─ Src/system_py32f0xx.c # 厂商 CMSIS SystemInit/SystemCoreClock
 ├─ ld/py32f002ax5.ld     # 厂商链接脚本，FLASH 改为实际 32 KB
@@ -109,8 +119,10 @@ cmake --build --preset release
 - `g_dbg_display_ok`、`g_dbg_sensor_ok`
 - `g_dbg_keys`（bit0左/1中/2右，按下为1）、`g_dbg_u10_level`、`g_dbg_u10_events`
 - `g_dbg_heater_duty`、`g_dbg_heater_on`、`g_dbg_heat_request`、`g_dbg_heat_blocks`
+- `g_dbg_heat_trips`、`g_dbg_setpoint_c`、`g_dbg_tip_c`、`g_dbg_tip_c_x10`
+- `g_dbg_pid_out`（0.1% 单位）、`g_dbg_pid_i`、`g_dbg_poll_ms`
 
-## v0 显示格式
+## v0 显示格式（历史）
 
 ```text
 C210 BRINGUP V0
@@ -125,7 +137,7 @@ A0000 T23 M23
 
 ## 安全约束
 
-- PB0 在 `board_init()` 第一段被明确配置为推挽输出低；v0 全工程没有任何置高 PB0 的代码。
+- PB0 在 `board_init()` 第一段被明确配置为推挽输出低；`heater_init()` 后 `MOE=0`，只有闭环 `heater_set_duty()` 能置位 `MOE`。
 - 不驱动 PB3（硬连3.3V）、PF0/PF1（硬连GND）；不修改 PA13/PA14 SWD。
 - 显示 RES# 在启动后通过 PF4 模拟高阻 + PB6 输出高释放，保持 BOOT0 启动条件安全。
 - 加热只由 `heater.c` 的 TIM1_CH2N 模块输出；`board_init()` 最先拉低 PB0，
@@ -146,6 +158,7 @@ A0000 T23 M23
   - `g_dbg_u10_level = 1`（U10 常闭高电平）
 - 构建尺寸（v0 u8g2）：debug RAM 1824 B / Flash 9220 B；release RAM 1824 B / Flash 8460 B。
   v1 加入 TIM1 加热与消隐后：debug RAM 1848 B / Flash 10892 B；release RAM 1848 B / Flash 9908 B。
+  v2 加入 PID 闭环后：debug RAM 1896 B / Flash 11288 B；release RAM 1896 B / Flash 10280 B。
 - 确认 PB0 输出低，RCC_ICSCR=0x015892fc（24 MHz trim 正确）。
 - OLED 对应显示应为：
   `C210 BRINGUP V0` / `V4.86 L0M0R0U1` / `A4077 TOPN M23`。
