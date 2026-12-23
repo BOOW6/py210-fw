@@ -86,6 +86,12 @@ void board_init(void)
 
 void board_watchdog_init(void)
 {
+    /* Freeze IWDG while the core is halted by a debugger. This only takes
+       effect when the debugger holds the core in halt; normal operation and
+       fault recovery still run the ~1s watchdog. */
+    LL_APB1_GRP1_EnableClock(LL_APB1_GRP1_PERIPH_DBGMCU);
+    SET_BIT(DBGMCU->APBFZ1, DBGMCU_APB_FZ1_DBG_IWDG_STOP);
+
     LL_RCC_LSI_Enable();
     while (LL_RCC_LSI_IsReady() == 0u) {
     }
