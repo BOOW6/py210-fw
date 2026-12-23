@@ -6,6 +6,8 @@
 #include "py32f0xx_ll_gpio.h"
 
 static uint8_t g_first_conversion = 1u;
+static int16_t g_temp_offset_c;
+static int16_t g_temp_gain_permille = 1000;
 
 static void delay_loop(uint32_t count)
 {
@@ -61,6 +63,22 @@ static int read_average(uint32_t channel, uint32_t samples, uint32_t shift,
     }
     *out = (uint16_t)(sum >> shift);
     return 1;
+}
+
+void sensors_set_calibration(int16_t offset_c, int16_t gain_permille)
+{
+    if (offset_c < -30) {
+        offset_c = -30;
+    } else if (offset_c > 30) {
+        offset_c = 30;
+    }
+    if (gain_permille < 800) {
+        gain_permille = 800;
+    } else if (gain_permille > 1200) {
+        gain_permille = 1200;
+    }
+    g_temp_offset_c = offset_c;
+    g_temp_gain_permille = gain_permille;
 }
 
 void sensors_init(void)
@@ -163,7 +181,8 @@ void sensors_poll(sensors_state_t *state)
         state->tip_c_x10 = 0;
     } else {
         state->tip_open = 0u;
-        tip_x10 = (mcu_c * 10) + ((((int32_t)pa3 * 51) + 5) / 10);
+        tip_x10 = (mcu_c * 10) + (g_temp_offset_c * 10) +
+                  ((((int32_t)pa3 * 51 * g_temp_gain_permille) + 5000) / 10000);
         if (tip_x10 >= 0) {
             tip_c = (tip_x10 + 5) / 10;
         } else {

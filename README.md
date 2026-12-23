@@ -22,9 +22,15 @@
     单颗 470Ω 瞬时功耗 `(20×235/335)²/470 ≈ 418.8mW`，故最大占空比
     `95.6/418.8 ≈ 22.8%`（273/1200，单颗平均约 95.3mW；100Ω 约 81mW）。
     5V 下电阻功耗仅约 26mW/颗，允许 100% 占空比；该上限随实测 VBUS 动态计算。
-  - 中键：开/关闭环加热（休眠时按任意键唤醒）
+  - 中键短按：开/关闭环加热（休眠时短按唤醒）
   - 右键：设定温度 +10°C
   - 左键：设定温度 -10°C
+  - 设定值修改后静置 2 s 自动写入 Flash 配置页（最后 1 页 0x08007F80，128B，CRC16），上电自动恢复
+  - 中键长按约 1 s：停止加热并进入温度校准菜单：
+    - `CAL OFS +00C`：左/右键调整温度偏移（-30..+30°C，步进 1°C）
+    - 短按中键切到 `CAL GAIN 100%`：左/右键调整增益（80%..120%，步进 1%）
+    - 再短按中键或长按中键退出并保存；公式为
+      `T = M + offset + PA3_raw × 0.51 × (gain/1000)`
   - 未插头（PA3 开路饱和）、传感器失败或 VBUS < 3.5 V 时拒绝开启；
     加热中检测到异常、温度 >= 350°C 立即关断
   - 无按键且 U10 无振动 60 s 后进入休眠 `SLP`，关断加热；检测到 U10 振动或按键后自动恢复加热
@@ -135,6 +141,7 @@ cmake --build --preset release
 - `g_dbg_heat_trips`、`g_dbg_setpoint_c`、`g_dbg_tip_c`、`g_dbg_tip_c_x10`
 - `g_dbg_pid_out`（按 5V 满功率归一化，1000=5V 100%等效）、`g_dbg_pid_i`、`g_dbg_poll_ms`
 - `g_dbg_duty_cap`（当前 VBUS 下电阻限定的占空比计数上限，1200=100%）、`g_dbg_max_out`
+- `g_dbg_temp_offset_c`、`g_dbg_temp_gain_permille`、`g_dbg_menu_mode`、`g_dbg_settings_save_ok`、`g_dbg_settings_saves`
 - `g_dbg_duty_target`（目标平均占空比计数）、`g_dbg_duty_q4`（1/16 计数单位目标）
 - 遥测环形缓冲（仅加热时记录，每 400 ms 一条，64 条）：`g_trace_temp_x10`、`g_trace_out`、
   `g_trace_duty`、`g_trace_i`，以及 `g_trace_idx`、`g_trace_count`
@@ -184,6 +191,7 @@ A0000 T23 M23
   v3.2 改为 VBUS 线性消隐后：debug RAM 2432 B / Flash 12184 B；release RAM 2432 B / Flash 11056 B。
   v4 加入 HardFault 强制关断与 60s 无活动休眠后：debug RAM 2440 B / Flash 12492 B；release RAM 2440 B / Flash 11364 B。
   v4.1 加入 IWDG 后：debug RAM 2440 B / Flash 12608 B；release RAM 2440 B / Flash 11460 B。
+  v5 加入温度校准/设定值掉电保存后：debug RAM 2360 B / Flash 14540 B；release RAM 2360 B / Flash 12972 B。
 - 确认 PB0 输出低，RCC_ICSCR=0x015892fc（24 MHz trim 正确）。
 - OLED 对应显示应为：
   `C210 BRINGUP V0` / `V4.86 L0M0R0U1` / `A4077 TOPN M23`。

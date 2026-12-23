@@ -21,6 +21,7 @@ typedef struct {
 } sensors_state_t;
 
 void sensors_init(void);
+void sensors_set_calibration(int16_t offset_c, int16_t gain_permille);
 void sensors_poll(sensors_state_t *state);
 
 #ifdef __cplusplus
