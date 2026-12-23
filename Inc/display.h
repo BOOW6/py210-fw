@@ -2,6 +2,7 @@
 #define C210_DISPLAY_H
 
 #include <stdint.h>
+#include "u8g2.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -12,6 +13,7 @@ void display_clear(void);
 void display_draw_text(int x, int y, const char *text);
 int display_flush(void);
 uint8_t display_is_ok(void);
+u8g2_t *display_get_u8g2(void);
 
 #ifdef __cplusplus
 }

@@ -7,7 +7,9 @@
 当前阶段：**Bring-up v0** —— PB0 始终关闭，仅验证：
 
 - 24 MHz HSI（出厂校准 trim）与 SysTick 1 ms
-- CH1115 OLED（PA5/PA6 软件 I2C，PB6/PF4 释放 RES#）
+- CH1115 OLED：PA5/PA6 软件 I2C，PB6/PF4 释放 RES#；显示渲染使用
+  `third_party/u8g2` 子模块（全缓冲 + 6×10 字体），`Src/display.c` 提供
+  CH1115 96×32 的 u8x8 显示驱动与 I2C 字节回调兼容层
 - 按键 PA0/PA1/PA2、振动开关 U10（PA7）
 - ADC：PA3 热电偶、PA4 输入电压、通道 11 MCU 内部温度
 - OLED 实时显示 VBUS、PA3 raw、估算烙铁温度、MCU 温度、按键/U10 状态
@@ -16,13 +18,24 @@
 
 ## 为什么选 LL 而不是 HAL
 
-- PY32F002A 只有 3 KB SRAM / 32 KB Flash；当前 v0 工程仅约 1.7 KB RAM、5 KB Flash。
+- PY32F002A 只有 3 KB SRAM / 32 KB Flash；当前 u8g2 v0 工程约 1.8 KB RAM、9.5 KB Flash。
 - 显示是软件 I2C，ADC 在 PY32F002A 上有已知的 `ADEN/CHSELR` 时序限制，
   本工程需要贴近寄存器的确定性时序。
 - LL 头文件提供 CMSIS 器件定义、GPIO/RCC/ADC 等静态内联 API；只编译用到的
   `ll_utils/gpio/adc` 三个 .c，代码小、没有 HAL handle/MSP 回调层级。
 - HAL 的初始化结构/回调对当前任务没有额外收益；如果后续使用复杂外设需要更高层封装，
   可以在同一工程里按需追加 HAL 模块，但 v0 保持 LL。
+
+## u8g2 子模块
+
+- `third_party/u8g2` 是 Git submodule（`https://github.com/olikraus/u8g2.git`），用于后续 OLED 图形/字体渲染。
+- 由于 C210 面板是 96×32，而 u8g2 内置 CH1115 驱动只覆盖 88×48，本工程在
+  `Src/display.c` 中提供 **u8g2 兼容层**：
+  - `c210_display_cb`：96×32 CH1115 显示回调（初始化/开关显示/反显/对比度/DRAW_TILE）
+  - `c210_byte_cb`：u8g2 byte 回调，落到 PA5/PA6 软件 I2C（地址 0x3C）
+  - 全缓冲使用 `Src/display.c` 内 384 B 静态 buffer，配合 `u8g2_cb_mirror` 保持右手视角方向
+- CMake 仅编译 u8g2 核心 C 源文件；字体从 `csrc/u8g2_fonts.c` 抽取单个
+  `u8g2_font_6x10_tr` 到 `Src/u8g2_font_6x10_tr.c`，避免编译 39 MB 全量字体表。
 
 ## 目录结构
 
@@ -34,6 +47,7 @@ fw/
 ├─ Src/system_py32f0xx.c # 厂商 CMSIS SystemInit/SystemCoreClock
 ├─ ld/py32f002ax5.ld     # 厂商链接脚本，FLASH 改为实际 32 KB
 ├─ openocd/              # cmsis-dap.cfg + 精简 py32f002a.cfg（不含解锁/烧写 C245 固件逻辑）
+├─ third_party/u8g2/     # u8g2 Git submodule（OLED 图形/字体渲染）
 ├─ cmake/gnu-arm-none-eabi.cmake
 ├─ CMakeLists.txt
 ├─ CMakePresets.json     # debug / release
@@ -101,14 +115,15 @@ A0000 T23 M23
 ## v0 首次实机验证（2026-12-23）
 
 - 烧录 `build/debug/c210.elf` 校验通过（OpenOCD + WCH-LinkE）。
-- SWD 读取调试变量：
-  - `g_dbg_display_ok = 1`（CH1115 ACK/初始化/刷屏全部成功）
+- u8g2 切换后重新烧录并运行，SWD 读取调试变量：
+  - `g_dbg_display_ok = 1`（u8g2 + CH1115 兼容层 I2C ACK/初始化/刷屏成功）
   - `g_dbg_sensor_ok = 1`
-  - `g_dbg_vbus_mv = 4850`（75k/10k 分压换算）
-  - `g_dbg_mcu_raw = 912`（约 23°C）
-  - `g_dbg_pa3_raw = 4074`（当时烙铁头未接触/未插头，前端开路饱和）
+  - `g_dbg_vbus_mv = 4863`（75k/10k 分压换算）
+  - `g_dbg_mcu_raw = 914`（约 23°C）
+  - `g_dbg_pa3_raw = 4077`（当时烙铁头未接触/未插头，前端开路饱和）
   - `g_dbg_keys = 0`
   - `g_dbg_u10_level = 1`（U10 常闭高电平）
-- 确认 PB0 输出低（GPIOB MODER=输出、ODR bit0=0），RCC_ICSCR=0x015892fc（24 MHz trim 正确）。
+- 构建尺寸：debug RAM 1824 B / Flash 9220 B；release RAM 1824 B / Flash 8460 B。
+- 确认 PB0 输出低，RCC_ICSCR=0x015892fc（24 MHz trim 正确）。
 - OLED 对应显示应为：
-  `C210 BRINGUP V0` / `V4.85 L0M0R0U1` / `A4074 TOPN M23`。
+  `C210 BRINGUP V0` / `V4.86 L0M0R0U1` / `A4077 TOPN M23`。

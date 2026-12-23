@@ -17,6 +17,9 @@ set(PY32_FW_ROOT
 set(PY32_DFP_SVD
     "${PY32_FW_ROOT}/Packs/GCC/.pack/Puya/PY32F0xx_DFP/CMSIS/SVD/py32f002axx.svd"
     CACHE FILEPATH "SVD file for mcu-debug peripheral viewer")
+set(U8G2_ROOT
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/u8g2"
+    CACHE PATH "u8g2 submodule root")
 set(C210_LINKER_SCRIPT
     "${CMAKE_CURRENT_SOURCE_DIR}/ld/py32f002ax5.ld"
     CACHE FILEPATH "Linker script")
@@ -41,6 +44,7 @@ set(APP_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/system_py32f0xx.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/board.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/display.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Src/u8g2_font_6x10_tr.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/input.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/sensors.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/py32f0xx_it.c"
@@ -51,12 +55,27 @@ set(PY32_LL_SOURCES
     "${PY32_FW_ROOT}/Drivers/PY32F0xx_HAL_Driver/Src/py32f0xx_ll_gpio.c"
     "${PY32_FW_ROOT}/Drivers/PY32F0xx_HAL_Driver/Src/py32f0xx_ll_adc.c")
 
+set(U8G2_SOURCES
+    "${U8G2_ROOT}/csrc/u8g2_setup.c"
+    "${U8G2_ROOT}/csrc/u8g2_buffer.c"
+    "${U8G2_ROOT}/csrc/u8g2_font.c"
+    "${U8G2_ROOT}/csrc/u8g2_hvline.c"
+    "${U8G2_ROOT}/csrc/u8g2_ll_hvline.c"
+    "${U8G2_ROOT}/csrc/u8g2_intersection.c"
+    "${U8G2_ROOT}/csrc/u8x8_setup.c"
+    "${U8G2_ROOT}/csrc/u8x8_display.c"
+    "${U8G2_ROOT}/csrc/u8x8_cad.c"
+    "${U8G2_ROOT}/csrc/u8x8_byte.c"
+    "${U8G2_ROOT}/csrc/u8x8_gpio.c"
+    "${U8G2_ROOT}/csrc/u8x8_8x8.c")
+
 set(PY32_INCLUDE_DIRS
     "${CMAKE_CURRENT_SOURCE_DIR}/Inc"
     "${CMAKE_CURRENT_SOURCE_DIR}/Src"
     "${PY32_FW_ROOT}/Drivers/PY32F0xx_HAL_Driver/Inc"
     "${PY32_FW_ROOT}/Drivers/CMSIS/Device/PY32F0xx/Include"
-    "${PY32_FW_ROOT}/Drivers/CMSIS/Include")
+    "${PY32_FW_ROOT}/Drivers/CMSIS/Include"
+    "${U8G2_ROOT}/csrc")
 
 # Vendor LL driver is its own target so vendor warnings do not hide app warnings.
 add_library(py32_ll STATIC ${PY32_LL_SOURCES})
@@ -77,12 +96,25 @@ target_compile_options(py32_ll PRIVATE
     $<$<CONFIG:Debug>:-Og;-g3>
     $<$<CONFIG:Release>:-Os;-g3>)
 
+add_library(u8g2 STATIC ${U8G2_SOURCES})
+target_include_directories(u8g2 PUBLIC "${U8G2_ROOT}/csrc")
+target_compile_options(u8g2 PRIVATE
+    -mcpu=${MCU_CPU}
+    -mthumb
+    -mfloat-abi=${MCU_FLOAT_ABI}
+    -ffunction-sections
+    -fdata-sections
+    -fno-common
+    -w
+    $<$<CONFIG:Debug>:-Og;-g3>
+    $<$<CONFIG:Release>:-Os;-g3>)
+
 add_executable(${PROJECT_NAME} ${APP_SOURCES})
 target_include_directories(${PROJECT_NAME} PRIVATE ${PY32_INCLUDE_DIRS})
 target_compile_definitions(${PROJECT_NAME} PRIVATE
     PY32F002Ax5
     USE_FULL_LL_DRIVER)
-target_link_libraries(${PROJECT_NAME} PRIVATE py32_ll)
+target_link_libraries(${PROJECT_NAME} PRIVATE py32_ll u8g2)
 
 target_compile_options(${PROJECT_NAME} PRIVATE
     -mcpu=${MCU_CPU}

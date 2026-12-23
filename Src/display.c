@@ -3,12 +3,15 @@
 #include "board.h"
 #include "py32f0xx.h"
 #include "py32f0xx_ll_gpio.h"
+#include "u8g2.h"
 
-#define CH1115_ADDR 0x3Cu
-#define DISPLAY_WIDTH 96
-#define DISPLAY_PAGES 4
+#define CH1115_I2C_ADDR 0x3Cu
+#define DISPLAY_WIDTH   96u
+#define DISPLAY_HEIGHT  32u
 
-static uint8_t g_fb[DISPLAY_PAGES][DISPLAY_WIDTH];
+static u8g2_t g_u8g2;
+static uint8_t g_u8g2_buf[DISPLAY_WIDTH * DISPLAY_HEIGHT / 8u];
+static uint8_t g_i2c_ok;
 static uint8_t g_display_ok;
 
 static void delay_loop(uint32_t count)
@@ -98,33 +101,6 @@ static int i2c_write_byte(uint8_t value)
     return ack;
 }
 
-static int ch_cmd(uint8_t cmd)
-{
-    int ok = 1;
-
-    i2c_start();
-    ok &= i2c_write_byte((uint8_t)(CH1115_ADDR << 1));
-    ok &= i2c_write_byte(0x00u);
-    ok &= i2c_write_byte(cmd);
-    i2c_stop();
-    return ok;
-}
-
-static int ch_data_burst(const uint8_t *data, uint16_t length)
-{
-    int ok = 1;
-    uint16_t i;
-
-    i2c_start();
-    ok &= i2c_write_byte((uint8_t)(CH1115_ADDR << 1));
-    ok &= i2c_write_byte(0x40u);
-    for (i = 0u; i < length; i++) {
-        ok &= i2c_write_byte(data[i]);
-    }
-    i2c_stop();
-    return ok;
-}
-
 static void display_pins_init(void)
 {
     LL_GPIO_InitTypeDef gpio = {0};
@@ -155,57 +131,202 @@ static void display_pins_init(void)
     board_delay_ms(50u);
 }
 
-static int ch1115_init_sequence(void)
+/* u8x8 byte interface: SSD13xx-style I2C (control byte 0x00 cmd / 0x40 data). */
+static uint8_t c210_byte_cb(u8x8_t *u8x8, uint8_t msg, uint8_t arg_int, void *arg_ptr)
 {
-    static const uint8_t seq[] = {
-        0xAE,
-        0x00, 0x10, 0x40,
-        0x81, 0x48,
-        0x82, 0x03,
-        0xA0, 0xA2, 0xA4, 0xA6,
-        0xA8, 0x1F,
-        0xC8,
-        0xD3, 0x10,
-        0xD5, 0xB1,
-        0xD9, 0x62,
-        0xDB, 0x3F,
-        0x32,
-        0xAD, 0x8B
-    };
-    uint32_t i;
-    int ok = 1;
+    (void)u8x8;
 
-    for (i = 0u; i < (uint32_t)(sizeof(seq) / sizeof(seq[0])); i++) {
-        ok &= ch_cmd(seq[i]);
+    switch (msg) {
+    case U8X8_MSG_BYTE_INIT:
+        return 1;
+
+    case U8X8_MSG_BYTE_START_TRANSFER:
+        i2c_start();
+        if (!i2c_write_byte((uint8_t)(CH1115_I2C_ADDR << 1))) {
+            g_i2c_ok = 0u;
+        }
+        return 1;
+
+    case U8X8_MSG_BYTE_SEND: {
+        const uint8_t *p = (const uint8_t *)arg_ptr;
+        while (arg_int != 0u) {
+            if (!i2c_write_byte(*p)) {
+                g_i2c_ok = 0u;
+            }
+            p++;
+            arg_int--;
+        }
+        return 1;
     }
-    return ok;
+
+    case U8X8_MSG_BYTE_END_TRANSFER:
+        i2c_stop();
+        return 1;
+
+    default:
+        return 1;
+    }
 }
 
-static int ch1115_clear_ram(void)
+static uint8_t c210_gpio_delay_cb(u8x8_t *u8x8, uint8_t msg, uint8_t arg_int, void *arg_ptr)
 {
-    static const uint8_t zeros[128] = {0};
-    int page;
-    int ok = 1;
+    (void)u8x8;
+    (void)arg_ptr;
 
-    for (page = 0; page < DISPLAY_PAGES; page++) {
-        ok &= ch_cmd((uint8_t)(0xB0 + page));
-        ok &= ch_cmd(0x00);
-        ok &= ch_cmd(0x10);
-        ok &= ch_data_burst(zeros, (uint16_t)sizeof(zeros));
+    if (msg == U8X8_MSG_DELAY_MILLI) {
+        board_delay_ms(arg_int);
     }
-    return ok;
+    return 1;
+}
+
+/* Native CH1115 96x32 initialisation sequence verified on the C210 board. */
+static const uint8_t c210_ch1115_init_seq[] = {
+    U8X8_START_TRANSFER(),
+    U8X8_C(0xAE),
+    U8X8_C(0x00), U8X8_C(0x10), U8X8_C(0x40),
+    U8X8_C(0x81), U8X8_C(0x48),
+    U8X8_C(0x82), U8X8_C(0x03),
+    U8X8_C(0xA0), U8X8_C(0xA2), U8X8_C(0xA4), U8X8_C(0xA6),
+    U8X8_C(0xA8), U8X8_C(0x1F),
+    U8X8_C(0xC8),
+    U8X8_C(0xD3), U8X8_C(0x10),
+    U8X8_C(0xD5), U8X8_C(0xB1),
+    U8X8_C(0xD9), U8X8_C(0x62),
+    U8X8_C(0xDB), U8X8_C(0x3F),
+    U8X8_C(0x32),
+    U8X8_C(0xAD), U8X8_C(0x8B),
+    U8X8_C(0xAF),
+    U8X8_END_TRANSFER(),
+    U8X8_END()
+};
+
+static const uint8_t c210_ch1115_power_on_seq[] = {
+    U8X8_START_TRANSFER(),
+    U8X8_C(0xAF),
+    U8X8_END_TRANSFER(),
+    U8X8_END()
+};
+
+static const uint8_t c210_ch1115_power_off_seq[] = {
+    U8X8_START_TRANSFER(),
+    U8X8_C(0xAE),
+    U8X8_END_TRANSFER(),
+    U8X8_END()
+};
+
+static const uint8_t c210_ch1115_flip0_seq[] = {
+    U8X8_START_TRANSFER(),
+    U8X8_C(0xA0), U8X8_C(0xC8),
+    U8X8_END_TRANSFER(),
+    U8X8_END()
+};
+
+static const uint8_t c210_ch1115_flip1_seq[] = {
+    U8X8_START_TRANSFER(),
+    U8X8_C(0xA1), U8X8_C(0xC0),
+    U8X8_END_TRANSFER(),
+    U8X8_END()
+};
+
+static const u8x8_display_info_t c210_ch1115_display_info = {
+    /* chip_enable_level = */ 0,
+    /* chip_disable_level = */ 1,
+    /* post_chip_enable_wait_ns = */ 20,
+    /* pre_chip_disable_wait_ns = */ 10,
+    /* reset_pulse_width_ms = */ 100,
+    /* post_reset_wait_ms = */ 100,
+    /* sda_setup_time_ns = */ 50,
+    /* sck_pulse_width_ns = */ 50,
+    /* sck_clock_hz = */ 8000000UL,
+    /* spi_mode = */ 0,
+    /* i2c_bus_clock_100kHz = */ 4,
+    /* data_setup_time_ns = */ 40,
+    /* write_pulse_width_ns = */ 150,
+    /* tile_width = */ 12,
+    /* tile_height = */ 4,
+    /* default_x_offset = */ 0,
+    /* flipmode_x_offset = */ 0,
+    /* pixel_width = */ 96,
+    /* pixel_height = */ 32
+};
+
+static uint8_t c210_display_cb(u8x8_t *u8x8, uint8_t msg, uint8_t arg_int, void *arg_ptr)
+{
+    switch (msg) {
+    case U8X8_MSG_DISPLAY_SETUP_MEMORY:
+        u8x8_d_helper_display_setup_memory(u8x8, &c210_ch1115_display_info);
+        return 1;
+
+    case U8X8_MSG_DISPLAY_INIT:
+        u8x8_cad_Init(u8x8);
+        u8x8_cad_SendSequence(u8x8, c210_ch1115_init_seq);
+        return 1;
+
+    case U8X8_MSG_DISPLAY_SET_POWER_SAVE:
+        u8x8_cad_SendSequence(u8x8,
+            (arg_int == 0u) ? c210_ch1115_power_on_seq : c210_ch1115_power_off_seq);
+        return 1;
+
+    case U8X8_MSG_DISPLAY_SET_FLIP_MODE:
+        u8x8_cad_SendSequence(u8x8,
+            (arg_int == 0u) ? c210_ch1115_flip0_seq : c210_ch1115_flip1_seq);
+        u8x8->x_offset = 0u;
+        return 1;
+
+#ifdef U8X8_WITH_SET_CONTRAST
+    case U8X8_MSG_DISPLAY_SET_CONTRAST:
+        u8x8_cad_StartTransfer(u8x8);
+        u8x8_cad_SendCmd(u8x8, 0x81u);
+        u8x8_cad_SendArg(u8x8, arg_int);
+        u8x8_cad_EndTransfer(u8x8);
+        return 1;
+#endif
+
+    case U8X8_MSG_DISPLAY_DRAW_TILE: {
+        u8x8_tile_t *tile = (u8x8_tile_t *)arg_ptr;
+        uint8_t x = (uint8_t)(tile->x_pos * 8u + u8x8->x_offset);
+        uint8_t cnt;
+
+        u8x8_cad_StartTransfer(u8x8);
+        u8x8_cad_SendCmd(u8x8, (uint8_t)(0x10u | (x >> 4)));
+        u8x8_cad_SendCmd(u8x8, (uint8_t)(x & 0x0Fu));
+        u8x8_cad_SendCmd(u8x8, (uint8_t)(0xB0u + tile->y_pos));
+        do {
+            cnt = tile->cnt;
+            u8x8_cad_SendData(u8x8, (uint8_t)(cnt * 8u), tile->tile_ptr);
+            arg_int--;
+        } while (arg_int != 0u);
+        u8x8_cad_EndTransfer(u8x8);
+        return 1;
+    }
+
+    default:
+        return 0;
+    }
 }
 
 int display_init(void)
 {
-    int ok;
+    g_i2c_ok = 1u;
+    g_display_ok = 0u;
 
     display_pins_init();
-    ok = ch1115_init_sequence();
-    ok &= ch1115_clear_ram();
-    ok &= ch_cmd(0xAF);
-    g_display_ok = (uint8_t)(ok ? 1 : 0);
-    return ok;
+
+    u8g2_SetupDisplay(&g_u8g2, c210_display_cb, u8x8_cad_ssd13xx_fast_i2c,
+                      c210_byte_cb, c210_gpio_delay_cb);
+    u8g2_SetupBuffer(&g_u8g2, g_u8g2_buf, 4u,
+                     u8g2_ll_hvline_vertical_top_lsb, &u8g2_cb_mirror);
+
+    u8g2_InitDisplay(&g_u8g2);
+    u8g2_SetPowerSave(&g_u8g2, 0u);
+    u8g2_SetFont(&g_u8g2, u8g2_font_6x10_tr);
+    u8g2_SetFontPosTop(&g_u8g2);
+
+    u8g2_ClearBuffer(&g_u8g2);
+    u8g2_SendBuffer(&g_u8g2);
+
+    g_display_ok = g_i2c_ok;
+    return g_i2c_ok ? 1 : 0;
 }
 
 uint8_t display_is_ok(void)
@@ -213,119 +334,25 @@ uint8_t display_is_ok(void)
     return g_display_ok;
 }
 
+u8g2_t *display_get_u8g2(void)
+{
+    return &g_u8g2;
+}
+
 void display_clear(void)
 {
-    int page;
-    int x;
-
-    for (page = 0; page < DISPLAY_PAGES; page++) {
-        for (x = 0; x < DISPLAY_WIDTH; x++) {
-            g_fb[page][x] = 0u;
-        }
-    }
-}
-
-static void fb_pixel(int x, int y)
-{
-    if (x < 0 || x >= DISPLAY_WIDTH || y < 0 || y >= 32) {
-        return;
-    }
-    g_fb[y >> 3][x] |= (uint8_t)(1u << (y & 7));
-}
-
-static const char g_font_chars[] = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ:.-";
-
-static const uint8_t g_font_5x7[][5] = {
-    {0x00, 0x00, 0x00, 0x00, 0x00}, /* space */
-    {0x3E, 0x51, 0x49, 0x45, 0x3E}, /* 0 */
-    {0x00, 0x42, 0x7F, 0x40, 0x00}, /* 1 */
-    {0x42, 0x61, 0x51, 0x49, 0x46}, /* 2 */
-    {0x21, 0x41, 0x45, 0x4B, 0x31}, /* 3 */
-    {0x18, 0x14, 0x12, 0x7F, 0x10}, /* 4 */
-    {0x27, 0x45, 0x45, 0x45, 0x39}, /* 5 */
-    {0x3C, 0x4A, 0x49, 0x49, 0x30}, /* 6 */
-    {0x01, 0x71, 0x09, 0x05, 0x03}, /* 7 */
-    {0x36, 0x49, 0x49, 0x49, 0x36}, /* 8 */
-    {0x06, 0x49, 0x49, 0x29, 0x1E}, /* 9 */
-    {0x7E, 0x11, 0x11, 0x11, 0x7E}, /* A */
-    {0x7F, 0x49, 0x49, 0x49, 0x36}, /* B */
-    {0x3E, 0x41, 0x41, 0x41, 0x22}, /* C */
-    {0x7F, 0x41, 0x41, 0x22, 0x1C}, /* D */
-    {0x7F, 0x49, 0x49, 0x49, 0x41}, /* E */
-    {0x7F, 0x09, 0x09, 0x01, 0x01}, /* F */
-    {0x3E, 0x41, 0x41, 0x51, 0x32}, /* G */
-    {0x7F, 0x08, 0x08, 0x08, 0x7F}, /* H */
-    {0x00, 0x41, 0x7F, 0x41, 0x00}, /* I */
-    {0x20, 0x40, 0x41, 0x3F, 0x01}, /* J */
-    {0x7F, 0x08, 0x14, 0x22, 0x41}, /* K */
-    {0x7F, 0x40, 0x40, 0x40, 0x40}, /* L */
-    {0x7F, 0x02, 0x04, 0x02, 0x7F}, /* M */
-    {0x7F, 0x04, 0x08, 0x10, 0x7F}, /* N */
-    {0x3E, 0x41, 0x41, 0x41, 0x3E}, /* O */
-    {0x7F, 0x09, 0x09, 0x09, 0x06}, /* P */
-    {0x3E, 0x41, 0x51, 0x21, 0x5E}, /* Q */
-    {0x7F, 0x09, 0x19, 0x29, 0x46}, /* R */
-    {0x46, 0x49, 0x49, 0x49, 0x31}, /* S */
-    {0x01, 0x01, 0x7F, 0x01, 0x01}, /* T */
-    {0x3F, 0x40, 0x40, 0x40, 0x3F}, /* U */
-    {0x1F, 0x20, 0x40, 0x20, 0x1F}, /* V */
-    {0x7F, 0x20, 0x18, 0x20, 0x7F}, /* W */
-    {0x63, 0x14, 0x08, 0x14, 0x63}, /* X */
-    {0x03, 0x04, 0x78, 0x04, 0x03}, /* Y */
-    {0x61, 0x51, 0x49, 0x45, 0x43}, /* Z */
-    {0x00, 0x36, 0x36, 0x00, 0x00}, /* : */
-    {0x00, 0x60, 0x60, 0x00, 0x00}, /* . */
-    {0x08, 0x08, 0x08, 0x08, 0x08}  /* - */
-};
-
-static const uint8_t *glyph_for(char c)
-{
-    uint32_t i;
-
-    for (i = 0u; i < (uint32_t)(sizeof(g_font_chars) - 1u); i++) {
-        if (g_font_chars[i] == c) {
-            return g_font_5x7[i];
-        }
-    }
-    return g_font_5x7[0];
+    u8g2_ClearBuffer(&g_u8g2);
 }
 
 void display_draw_text(int x, int y, const char *text)
 {
-    while (*text != '\0') {
-        const uint8_t *glyph = glyph_for(*text);
-        int col;
-        int row;
-
-        for (col = 0; col < 5; col++) {
-            uint8_t bits = glyph[col];
-            for (row = 0; row < 7; row++) {
-                if ((bits & (1u << row)) != 0u) {
-                    fb_pixel(x + col, y + row);
-                }
-            }
-        }
-        x += 6;
-        text++;
-    }
+    u8g2_DrawStr(&g_u8g2, (u8g2_uint_t)x, (u8g2_uint_t)y, text);
 }
 
 int display_flush(void)
 {
-    uint8_t line[DISPLAY_WIDTH];
-    int page;
-    int x;
-    int ok = 1;
-
-    for (page = 0; page < DISPLAY_PAGES; page++) {
-        for (x = 0; x < DISPLAY_WIDTH; x++) {
-            /* Right-hand view is horizontally mirrored on this panel. */
-            line[x] = g_fb[page][DISPLAY_WIDTH - 1 - x];
-        }
-        ok &= ch_cmd((uint8_t)(0xB0 + page));
-        ok &= ch_cmd(0x00);
-        ok &= ch_cmd(0x10);
-        ok &= ch_data_burst(line, (uint16_t)DISPLAY_WIDTH);
-    }
-    return ok;
+    g_i2c_ok = 1u;
+    u8g2_SendBuffer(&g_u8g2);
+    g_display_ok = g_i2c_ok;
+    return g_i2c_ok ? 1 : 0;
 }
