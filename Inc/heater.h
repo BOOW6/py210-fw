@@ -9,7 +9,7 @@ extern "C" {
 
 #define HEATER_PWM_PERIOD   1200u
 #define HEATER_PWM_FREQ_HZ  20000u
-#define HEATER_BLANKING_US  20000u
+#define HEATER_BLANKING_US  5000u
 
 void heater_init(void);
 void heater_set_duty(uint16_t duty);
