@@ -203,4 +203,5 @@ fw/
 | Fusion Pixel Font 10px | <https://github.com/TakWolf/fusion-pixel-font>（首次构建前由脚本从上游下载，不随仓库分发） | SIL OFL 1.1 |
 | u8g2_font_6x10 | 取自 u8g2 字库 | 见 u8g2 仓库字体许可说明 |
 
-本仓库自有源码的开源许可证尚未声明；公开发布前请由项目作者添加合适的 `LICENSE` 文件。
+本工程自有源码采用 **MIT License**，详见 [`LICENSE`](LICENSE)。
+第三方组件（u8g2、PY32 SDK 子集、Fusion Pixel 字体）保留其各自许可证与版权声明，见上表。
