@@ -113,7 +113,7 @@ fw/
 ├─ startup/              # 厂商 GCC 启动文件（去掉未使用的 __libc_init_array 调用）
 ├─ Src/system_py32f0xx.c # 厂商 CMSIS SystemInit/SystemCoreClock
 ├─ ld/py32f002ax5.ld     # 厂商链接脚本，FLASH 改为实际 32 KB
-├─ openocd/              # cmsis-dap.cfg + 精简 py32f002a.cfg（不含解锁/烧写 C245 固件逻辑）
+├─ openocd/              # cmsis-dap.cfg + 精简 py32f002a.cfg（仅保留 SWD 连接与 24 MHz trim）
 ├─ third_party/u8g2/     # u8g2 Git submodule（来自原仓库，需初始化）
 ├─ third_party/py32/     # PY32F0xx Firmware V1.5.0 最小子集（入库，不再依赖外部 SDK）
 ├─ third_party/fusion-pixel-font/ # 首次构建前由 tools/fetch_font.py 下载（不入库）
@@ -151,7 +151,7 @@ cmake --preset release && cmake --build --preset release
 - 烧录：`cmake --build --preset debug --target flash`（需 OpenOCD 在 PATH 或 `-DOPENOCD_EXECUTABLE=...`；找不到时仅禁用 flash/reset/halt 目标，不影响编译）。
 - 无需修改 `.vscode` 中的工具路径：`tasks.json` 通过 CMake 目标调用 OpenOCD；`launch.json` 使用 PATH 中的
   `openocd`/`arm-none-eabi-gdb`（若未在 PATH，请将工具链与 OpenOCD 加入 PATH 或手动改为本机绝对路径）。
-- 供应商 SDK 已以最小子集入库（`third_party/py32/`，来源 PY32F0xx Firmware V1.5.0），无需外部 `../PY32`；
+- 供应商 SDK 已以最小子集入库（`third_party/py32/`，来源 PY32F0xx Firmware V1.5.0），无需外部 SDK 目录；
   如需改用其他版本可用 `-DPY32_FW_ROOT=<path>` 覆盖。
 - 其他调试点：首次烧录前确认芯片配置页位于 `0x08007F80`（默认普通 program 不会擦除）。
 
@@ -175,8 +175,8 @@ cmake --build --preset release
 - `F5`：`Debug (OpenOCD, debug build)`，mcu-debug 会启动 OpenOCD
   （`openocd/cmsis-dap.cfg` + `openocd/py32f002a.cfg`），连接 GDB 到
   `main`，并加载厂商 `py32f002axx.svd` 供外设寄存器查看。
-- metercam 原本使用 pyOCD；PY32F002A 没有内置 pyOCD target，本工程改用工作区已验证的
-  OpenOCD + CMSIS-DAP 配置（reset 时用出厂 24 MHz trim 写 RCC_ICSCR）。
+- PY32F002A 没有内置 pyOCD target，本工程使用 OpenOCD + CMSIS-DAP 配置
+  （reset 时用出厂 24 MHz trim 写 RCC_ICSCR）。
 
 ## 调试变量
 

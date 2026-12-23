@@ -1,8 +1,7 @@
 # AGENTS.md — C210 固件仓库工作指南
 
 本文件面向在本仓库工作的开发者与 AI agent。项目背景、硬件网表、实测数据与更细的历史记录见
-[`docs/README_DEV.md`](docs/README_DEV.md)；如果你在 G:\261222 工作区内工作，还可在上级目录找到
-`../AGENT_HANDOFF.md`。
+[`docs/README_DEV.md`](docs/README_DEV.md)。
 
 ## 项目概述
 
@@ -28,8 +27,8 @@
 5. **Flash 布局不可占用**：设置页在 `0x08007F80`（128 B，`settings.c`）；统计页在 `0x08007E80`、`0x08007F00`
    （`stats.c`）；链接脚本有 `ASSERT` 防止代码越界。普通 `program` 烧录会保留配置页，整片擦除会恢复默认。
 6. **烧录只用自己的 OpenOCD 配置**：`openocd/cmsis-dap.cfg` + `openocd/py32f002a.cfg`（含出厂 24 MHz trim）。
-   工作区根目录/`probe/` 下的 `burn.bat`、`PY32一键烧录.exe`、`unlock_erase.tcl` 与
-   `PY32_Flasher_.../firmware.bin` 是社区 C245 固件/解锁工具，**禁止运行或烧录**（会擦除且无法恢复出厂固件）。
+   只使用本仓库 `openocd/` 配置与 CMake `flash` 目标；**禁止使用来源不明的解锁/一键烧录工具或其他型号的固件包**
+   （可能解锁 RDP、整片擦除或写入不兼容固件，导致芯片无法恢复）。
 
 ## 构建 / 首次配置 / 烧录
 
@@ -131,7 +130,7 @@ cmake --build --preset debug --target flash                # 烧录（也可 rel
 ## 约定
 
 - C11、无浮点（M0+ 软浮点避免使用）；新增数学用整数并注意 uint32 溢出/除法精度。
-- 保持现有模块边界与命名（`xxx_init/poll/set_...`）；每步小改动后先构建 debug+release，再等用户实机反馈。
+- 保持现有模块边界与命名（`xxx_init/poll/set_...`）；每步小改动后先构建 debug+release，再等待实机反馈。
 - 文档：行为/参数/菜单/配置/调试变量变化时同步更新 `README.md`、`docs/README_DEV.md` 与本文件。
-- 提交到本仓库（`fw`）用小而有意义的提交；根目录 G:\261222 不是 Git 仓库。
-- 协作：用户使用中文、偏好精确数据（尺寸/实测值/构建状态）；涉及实物测试要停下等待用户反馈，不替用户假设结果。
+- 提交到本仓库（`fw`）用小而有意义的提交（本仓库即 `fw` 目录）。
+- 协作：使用中文、偏好精确数据（尺寸/实测值/构建状态）；涉及实物测试要停下等待用户反馈，不替用户假设结果。

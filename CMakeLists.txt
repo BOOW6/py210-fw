@@ -25,7 +25,7 @@ set(C210_LINKER_SCRIPT
     CACHE FILEPATH "Linker script")
 set(C210_OPENOCD_EXE
     ""
-    CACHE FILEPATH "OpenOCD executable (empty: search PATH and workspace tools)")
+    CACHE FILEPATH "OpenOCD executable (empty: search PATH / OPENOCD_EXECUTABLE env)")
 
 set(CMAKE_C_STANDARD          11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -205,8 +205,7 @@ if(NOT OPENOCD_EXECUTABLE)
         set(OPENOCD_EXECUTABLE "$ENV{OPENOCD_EXECUTABLE}")
     else()
         find_program(OPENOCD_EXECUTABLE
-            NAMES openocd openocd.exe
-            HINTS "${CMAKE_CURRENT_SOURCE_DIR}/../PY32_Flasher_27d2d020f4e24e69aa37459801c4672d")
+            NAMES openocd openocd.exe)
     endif()
 endif()
 
