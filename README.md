@@ -39,7 +39,8 @@
       初始斜率 0.384°C/count（3.3V/4096÷221÷9.5µV/°C），后续标定只替换 `sensors.c` 的 `k_tip_lut_x10` 表
   - 安全与保护：
     - 未插头（PA3 开路饱和）、传感器失败、VBUS < 3.5V 或 > 22V 时拒绝/停止加热；温度 >= 430°C 立即关断；
-    - 合理性监测：单周期温度跳变 >30°C 或读数越界(-50..600°C) → `SEN`；强输出持续 10s 且温升 <5°C → `NOH`；
+    - 合理性监测：单周期温度跳变 >100°C/100ms 或读数越界(-50..600°C) → `SEN`（20V 冷机启动实测 100ms 内可升 33°C，
+      原 30°C 阈值会误报，已放宽；PA3 残差/真实快升温均低于 100°C/100ms）；强输出持续 10s 且温升 <5°C → `NOH`；
       关断后 5s 内温升 >=10°C → `STK`（锁存并禁止加热，按键/进菜单清除）
     - 大字区故障码（3 字母）：持续条件 `SEN/OPN/OVP/LOV` 优先，跳闸 `HOT/TIM/NOH/STK` 锁存显示 5s 或到下次按键
     - 休眠/待机：加热中无按键/U10 活动达到 `sleep_timeout_s` → 待机 `SBY`（目标 min(设定, `standby_temp_c`)）；
@@ -217,7 +218,7 @@ A0000 T23 M23
   v6 加入 400°C 量程、设置菜单（SLEEP/ROT/PWR/RESET）、配置页 v2（兼容 v1 迁移）与 IWDG 调试冻结：debug RAM 2376 B / Flash 15480 B；release RAM 2368 B / Flash 13904 B。
   v7 加入新首屏（3x 大字 + 右侧 4 行）、10 点温度 LUT（0.384°C/count 初始）与 R_total(T) 功率估算：debug RAM 2432 B / Flash 16284 B；release RAM 2424 B / Flash 14704 B。
   v8 设置界面改为列表式（3 行/页自动换页、工作副本 `g_edit`、APPLY YES/NO、RESET 直接恢复）：debug RAM 2440 B / Flash 16360 B；release RAM 2440 B / Flash 14824 B。
-  v9 加入故障码与安全监测、待机/菜单超时、OLED 调暗、5°C 步进+连调、Boost、瓦特限幅(配置 v3)、统计持久化(`stats.c`)：debug RAM 2696 B / Flash 20044 B；release RAM 2696 B / Flash 18060 B。
+  v9 加入故障码与安全监测、待机/菜单超时、OLED 调暗、5°C 步进+连调、Boost、瓦特限幅(配置 v3)、统计持久化(`stats.c`)：debug RAM 2696 B / Flash 20048 B；release RAM 2696 B / Flash 18060 B。
 - 确认 PB0 输出低，RCC_ICSCR=0x015892fc（24 MHz trim 正确）。
 - OLED 对应显示应为：
   `C210 BRINGUP V0` / `V4.86 L0M0R0U1` / `A4077 TOPN M23`。

@@ -44,7 +44,7 @@
 #define BOOST_CHORD_MS     300u
 #define TEMP_MIN_VALID_C   (-50)
 #define TEMP_MAX_VALID_C   600
-#define TEMP_MAX_STEP_X10  300
+#define TEMP_MAX_STEP_X10  1000 /* 100 C per 100 ms: above real 20V ramp, catches gross glitches */
 #define NOHEAT_TIMEOUT_MS  10000u
 #define NOHEAT_MIN_RISE_X10 50
 #define OFF_RISE_WINDOW_MS 5000u
