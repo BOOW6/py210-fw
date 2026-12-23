@@ -20,3 +20,7 @@ compile_commands.json
 .idea/
 *.swp
 *~
+
+# Fetched before first build by tools/fetch_font.py (upstream, not redistributed)
+third_party/fusion-pixel-font/
+__pycache__/

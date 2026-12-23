@@ -8,16 +8,16 @@
       "servertype": "openocd",
       "cwd": "${workspaceFolder}",
       "executable": "${workspaceFolder}/build/debug/c210.elf",
-      "serverpath": "${workspaceFolder}/../PY32_Flasher_27d2d020f4e24e69aa37459801c4672d/openocd.exe",
+      "serverpath": "openocd",
       "configFiles": [
         "${workspaceFolder}/openocd/cmsis-dap.cfg",
         "${workspaceFolder}/openocd/py32f002a.cfg"
       ],
       "searchDir": ["${workspaceFolder}/openocd"],
-      "gdbPath": "D:/Binaries/ST/STM32CubeCLT_1.23.0/GNU-tools-for-STM32/bin/arm-none-eabi-gdb.exe",
+      "gdbPath": "arm-none-eabi-gdb",
       "toolchainPrefix": "arm-none-eabi",
       "preConnectCommands": ["set mem inaccessible-by-default off"],
-      "svdFile": "${workspaceFolder}/../PY32/PY32F0xx_Firmware_V1.5.0/Packs/GCC/.pack/Puya/PY32F0xx_DFP/CMSIS/SVD/py32f002axx.svd",
+      "svdFile": "${workspaceFolder}/third_party/py32/PY32F0xx_Firmware_V1.5.0/Packs/GCC/.pack/Puya/PY32F0xx_DFP/CMSIS/SVD/py32f002axx.svd",
       "runToEntryPoint": "main",
       "preLaunchTask": "CMake: build (debug)"
     },
@@ -28,16 +28,16 @@
       "servertype": "openocd",
       "cwd": "${workspaceFolder}",
       "executable": "${workspaceFolder}/build/release/c210.elf",
-      "serverpath": "${workspaceFolder}/../PY32_Flasher_27d2d020f4e24e69aa37459801c4672d/openocd.exe",
+      "serverpath": "openocd",
       "configFiles": [
         "${workspaceFolder}/openocd/cmsis-dap.cfg",
         "${workspaceFolder}/openocd/py32f002a.cfg"
       ],
       "searchDir": ["${workspaceFolder}/openocd"],
-      "gdbPath": "D:/Binaries/ST/STM32CubeCLT_1.23.0/GNU-tools-for-STM32/bin/arm-none-eabi-gdb.exe",
+      "gdbPath": "arm-none-eabi-gdb",
       "toolchainPrefix": "arm-none-eabi",
       "preConnectCommands": ["set mem inaccessible-by-default off"],
-      "svdFile": "${workspaceFolder}/../PY32/PY32F0xx_Firmware_V1.5.0/Packs/GCC/.pack/Puya/PY32F0xx_DFP/CMSIS/SVD/py32f002axx.svd",
+      "svdFile": "${workspaceFolder}/third_party/py32/PY32F0xx_Firmware_V1.5.0/Packs/GCC/.pack/Puya/PY32F0xx_DFP/CMSIS/SVD/py32f002axx.svd",
       "runToEntryPoint": "main",
       "preLaunchTask": "CMake: build (release)"
     }

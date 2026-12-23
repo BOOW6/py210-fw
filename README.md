@@ -1,7 +1,7 @@
 # C210 正式固件（PY32F002AF15P6）
 
 本工程是 C210 便携烙铁的正式固件工程，使用厂商
-`../PY32/PY32F0xx_Firmware_V1.5.0` 的 **LL 库**（`USE_FULL_LL_DRIVER`）构建，
+`third_party/py32/PY32F0xx_Firmware_V1.5.0`（最小子集）的 **LL 库**（`USE_FULL_LL_DRIVER`）构建，
 采用 **VS Code + CMake + Ninja + GNU Arm GCC + mcu-debug + OpenOCD**，不依赖 EIDE。
 
 当前阶段：**Bring-up v2（5V 限流闭环控温）** —— PB0 上电默认关闭，未插烙铁头时禁止开启加热：
@@ -101,8 +101,8 @@ v1 手动 PWM 与测温已在 5V 实机验证；v2 闭环参数尚待实机验�
   - `c210_display_cb`：96×32 CH1115 显示回调（初始化/开关显示/反显/对比度/DRAW_TILE）
   - `c210_byte_cb`：u8g2 byte 回调，落到 PA5/PA6 软件 I2C（地址 0x3C）
   - 全缓冲使用 `Src/display.c` 内 384 B 静态 buffer，配合 `u8g2_cb_mirror` 保持右手视角方向
-- CMake 仅编译 u8g2 核心 C 源文件；字体从 `csrc/u8g2_fonts.c` 抽取单个
-  `u8g2_font_6x10_tr` 到 `Src/u8g2_font_6x10_tr.c`，避免编译 39 MB 全量字体表。
+- CMake 仅编译 u8g2 核心 C 源文件；早期字体从 `csrc/u8g2_fonts.c` 抽取后移入 `tools/fonts/u8g2_font_6x10_tr.c`，
+  现由 `tools/gen_ui_font.py` 生成时作为 ASCII 字形源（不再直接编译）。
 
 ## 目录结构
 
@@ -114,19 +114,46 @@ fw/
 ├─ Src/system_py32f0xx.c # 厂商 CMSIS SystemInit/SystemCoreClock
 ├─ ld/py32f002ax5.ld     # 厂商链接脚本，FLASH 改为实际 32 KB
 ├─ openocd/              # cmsis-dap.cfg + 精简 py32f002a.cfg（不含解锁/烧写 C245 固件逻辑）
-├─ third_party/u8g2/     # u8g2 Git submodule（OLED 图形/字体渲染）
+├─ third_party/u8g2/     # u8g2 Git submodule（来自原仓库，需初始化）
+├─ third_party/py32/     # PY32F0xx Firmware V1.5.0 最小子集（入库，不再依赖外部 SDK）
+├─ third_party/fusion-pixel-font/ # 首次构建前由 tools/fetch_font.py 下载（不入库）
+├─ tools/                # gen_ui_font.py、fetch_font.py、fonts/u8g2_font_6x10_tr.c
 ├─ cmake/gnu-arm-none-eabi.cmake
 ├─ CMakeLists.txt
 ├─ CMakePresets.json     # debug / release
 └─ .vscode/              # settings/tasks/launch/c_cpp_properties/extensions
 ```
 
-## 环境要求
+## 环境要求与首次构建（另一台电脑）
 
-- VS Code + 扩展 `mcu-debug.mcu-debug`、`ms-vscode.cpptools`、`ms-vscode.cmake-tools`
-- GNU Arm GCC（CubeCLT 自带，`cmake/gnu-arm-none-eabi.cmake` 自动探测）
-- CMake ≥ 3.25、Ninja
-- WCH-LinkE（CMSIS-DAP） + 工作区根目录的 `PY32_Flasher_.../openocd.exe`
+必需：CMake ≥ 3.25、Ninja、GNU Arm GCC（CubeCLT 或官方包；`cmake/gnu-arm-none-eabi.cmake` 自动探测，
+也可用 `-DARM_GNU_TOOLCHAIN_DIR=<bin>` 指定）、Python 3、Git。
+可选：OpenOCD（在 PATH 上，或 `-DOPENOCD_EXECUTABLE=<path>`）与 CMSIS-DAP 探针（WCH-LinkE）用于烧录/调试；
+VS Code 调试另需 `mcu-debug.mcu-debug` 等扩展（见 `.vscode/extensions.json`）。
+
+全新克隆后一次性步骤：
+
+```bash
+# 1) 获取 u8g2 子模块（来自原仓库 https://github.com/olikraus/u8g2.git）
+git clone --recurse-submodules <fw-repo>
+#   若克隆时未带 --recurse-submodules：
+git submodule update --init --recursive
+
+# 2) 获取最新 Fusion Pixel 10px zh_hans BDF（来自原仓库 TakWolf/fusion-pixel-font，下载到
+#    third_party/fusion-pixel-font/，已 gitignore，不入库）
+python tools/fetch_font.py
+
+# 3) 配置并编译（自动生成中文字库子集；字库缺失会给出提示）
+cmake --preset debug && cmake --build --preset debug
+cmake --preset release && cmake --build --preset release
+```
+
+- 烧录：`cmake --build --preset debug --target flash`（需 OpenOCD 在 PATH 或 `-DOPENOCD_EXECUTABLE=...`；找不到时仅禁用 flash/reset/halt 目标，不影响编译）。
+- 无需修改 `.vscode` 中的工具路径：`tasks.json` 通过 CMake 目标调用 OpenOCD；`launch.json` 使用 PATH 中的
+  `openocd`/`arm-none-eabi-gdb`（若未在 PATH，请将工具链与 OpenOCD 加入 PATH 或手动改为本机绝对路径）。
+- 供应商 SDK 已以最小子集入库（`third_party/py32/`，来源 PY32F0xx Firmware V1.5.0），无需外部 `../PY32`；
+  如需改用其他版本可用 `-DPY32_FW_ROOT=<path>` 覆盖。
+- 其他调试点：首次烧录前确认芯片配置页位于 `0x08007F80`（默认普通 program 不会擦除）。
 
 ## 构建
 
@@ -230,7 +257,8 @@ A0000 T23 M23
 - 字符串源文件：`Src/ui_strings.c` / `Inc/ui_strings.h`（中英文菜单名与值词）。
 - 生成脚本：`tools/gen_ui_font.py`，由 CMake 在编译前调用（依赖 `Src/ui_strings.c`、`tools/fonts/u8g2_font_6x10_tr.c`、BDF）。
 - 字库来源：ASCII 0x20–0x7E 解码自 `tools/fonts/u8g2_font_6x10_tr.c`（旧 `Src/u8g2_font_6x10_tr.c` 已移入 tools，不再编译）；非 ASCII 来自
-  `../fusion-font/10px/fusion-pixel-10px-monospaced-zh_hans.bdf`（CMake 缓存变量 `FUSION_FONT_BDF`，缺失会 configure 报错；文件位于工作区 `fusion-font/`）。
+  `third_party/fusion-pixel-font/fusion-pixel-10px-monospaced-zh_hans.bdf`（首次构建前由 `python tools/fetch_font.py` 从原仓库
+  TakWolf/fusion-pixel-font 最新 release 下载，目录已 gitignore；也可用 CMake 变量 `FUSION_FONT_BDF` 指向其他 BDF）。
 - 输出：`build/<preset>/generated/ui_font_10px.c`（当前 133 字形 / 1270B 位图）；`display.c` 用该表渲染所有文本与 3x 大字温度，程序仅使用这一套字库。
 - 改字后只需重新编译；若引入新汉字，脚本会自动从 BDF 提取。
 - 确认 PB0 输出低，RCC_ICSCR=0x015892fc（24 MHz trim 正确）。

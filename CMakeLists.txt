@@ -12,7 +12,7 @@ set(MCU_CPU      "cortex-m0plus" CACHE STRING "Cortex-M CPU (-mcpu=...)")
 set(MCU_FLOAT_ABI "soft"         CACHE STRING "Floating point ABI")
 
 set(PY32_FW_ROOT
-    "${CMAKE_CURRENT_SOURCE_DIR}/../PY32/PY32F0xx_Firmware_V1.5.0"
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/py32/PY32F0xx_Firmware_V1.5.0"
     CACHE PATH "PY32F0xx Firmware V1.5.0 root")
 set(PY32_DFP_SVD
     "${PY32_FW_ROOT}/Packs/GCC/.pack/Puya/PY32F0xx_DFP/CMSIS/SVD/py32f002axx.svd"
@@ -24,8 +24,8 @@ set(C210_LINKER_SCRIPT
     "${CMAKE_CURRENT_SOURCE_DIR}/ld/py32f002ax5.ld"
     CACHE FILEPATH "Linker script")
 set(C210_OPENOCD_EXE
-    "${CMAKE_CURRENT_SOURCE_DIR}/../PY32_Flasher_27d2d020f4e24e69aa37459801c4672d/openocd.exe"
-    CACHE FILEPATH "OpenOCD executable")
+    ""
+    CACHE FILEPATH "OpenOCD executable (empty: search PATH and workspace tools)")
 
 set(CMAKE_C_STANDARD          11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -35,14 +35,22 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 if(NOT EXISTS "${PY32_FW_ROOT}/Drivers/PY32F0xx_HAL_Driver/Inc/py32f0xx_ll_adc.h")
     message(FATAL_ERROR "PY32 firmware library not found at ${PY32_FW_ROOT}")
 endif()
+if(NOT EXISTS "${U8G2_ROOT}/csrc/u8g2.h")
+    message(FATAL_ERROR
+        "u8g2 submodule is not initialized at ${U8G2_ROOT}.\n"
+        "Run: git submodule update --init --recursive")
+endif()
 
-# Fusion Pixel UI font (BDF) and build-time subset generator
+# Fusion Pixel UI font (BDF, fetched from upstream before first build)
+# and build-time subset generator
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 set(FUSION_FONT_BDF
-    "${CMAKE_CURRENT_SOURCE_DIR}/../fusion-font/10px/fusion-pixel-10px-monospaced-zh_hans.bdf"
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/fusion-pixel-font/fusion-pixel-10px-monospaced-zh_hans.bdf"
     CACHE FILEPATH "Fusion Pixel 10px monospaced zh_hans BDF font")
 if(NOT EXISTS "${FUSION_FONT_BDF}")
-    message(FATAL_ERROR "Fusion Pixel BDF font not found at ${FUSION_FONT_BDF}")
+    message(FATAL_ERROR
+        "Fusion Pixel BDF font not found at ${FUSION_FONT_BDF}.\n"
+        "Run once before the first build: python tools/fetch_font.py")
 endif()
 set(UI_FONT_GEN_C "${CMAKE_CURRENT_BINARY_DIR}/generated/ui_font_10px.c")
 add_custom_command(
@@ -191,10 +199,15 @@ add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
 # OpenOCD helper targets (flash / reset / halt)
 # ---------------------------------------------------------------------------
 if(NOT OPENOCD_EXECUTABLE)
-    find_program(OPENOCD_EXECUTABLE
-        NAMES openocd
-        HINTS "${CMAKE_CURRENT_SOURCE_DIR}/../PY32_Flasher_27d2d020f4e24e69aa37459801c4672d"
-              "${C210_OPENOCD_EXE}")
+    if(C210_OPENOCD_EXE AND EXISTS "${C210_OPENOCD_EXE}")
+        set(OPENOCD_EXECUTABLE "${C210_OPENOCD_EXE}")
+    elseif(DEFINED ENV{OPENOCD_EXECUTABLE} AND EXISTS "$ENV{OPENOCD_EXECUTABLE}")
+        set(OPENOCD_EXECUTABLE "$ENV{OPENOCD_EXECUTABLE}")
+    else()
+        find_program(OPENOCD_EXECUTABLE
+            NAMES openocd openocd.exe
+            HINTS "${CMAKE_CURRENT_SOURCE_DIR}/../PY32_Flasher_27d2d020f4e24e69aa37459801c4672d")
+    endif()
 endif()
 
 if(OPENOCD_EXECUTABLE)
@@ -223,5 +236,6 @@ if(OPENOCD_EXECUTABLE)
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
         COMMENT "Halting target with OpenOCD")
 else()
-    message(STATUS "OpenOCD not found: flash/reset/halt targets disabled")
+    message(STATUS "OpenOCD not found: flash/reset/halt targets disabled "
+                   "(put openocd on PATH or pass -DOPENOCD_EXECUTABLE=<path>)")
 endif()
