@@ -17,6 +17,7 @@ typedef struct {
 
 void input_init(void);
 void input_poll(input_state_t *state);
+void input_set_swap_left_right(uint8_t swap);
 
 #ifdef __cplusplus
 }

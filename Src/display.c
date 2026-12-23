@@ -339,6 +339,12 @@ u8g2_t *display_get_u8g2(void)
     return &g_u8g2;
 }
 
+void display_set_orientation(uint8_t left_hand)
+{
+    u8g2_SetDisplayRotation(&g_u8g2,
+        (left_hand != 0u) ? &u8g2_cb_mirror_vertical : &u8g2_cb_mirror);
+}
+
 void display_clear(void)
 {
     u8g2_ClearBuffer(&g_u8g2);

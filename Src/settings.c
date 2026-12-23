@@ -1,5 +1,6 @@
 #include "settings.h"
 
+#include <stddef.h>
 #include <string.h>
 
 #include "py32f0xx.h"
@@ -8,7 +9,8 @@
 
 #define SETTINGS_FLASH_ADDR 0x08007F80u
 #define SETTINGS_MAGIC      0x43323130u /* "C210" */
-#define SETTINGS_VERSION    1u
+#define SETTINGS_VERSION    2u
+#define SETTINGS_VERSION_V1 1u
 
 typedef struct {
     uint32_t magic;
@@ -16,12 +18,17 @@ typedef struct {
     int16_t setpoint_c;
     int16_t temp_offset_c;
     int16_t temp_gain_permille;
-    uint32_t reserved[28];
+    uint16_t sleep_timeout_s;
+    uint8_t display_flip;
+    uint8_t power_limit_pct;
+    uint32_t reserved[27];
     uint16_t crc16;
     uint16_t pad;
 } settings_record_t;
 
 _Static_assert(sizeof(settings_record_t) == 128u, "settings record must fill one flash page");
+_Static_assert(offsetof(settings_record_t, crc16) == 124u,
+               "crc16 offset must match v1 layout");
 
 static settings_record_t g_record __attribute__((aligned(4)));
 
@@ -44,7 +51,7 @@ static uint16_t crc16_ccitt(const uint8_t *data, uint32_t len)
     return crc;
 }
 
-static int values_valid(const settings_values_t *v)
+static int base_values_valid(const settings_values_t *v)
 {
     return (v->setpoint_c >= SETTINGS_MIN_SETPOINT_C) &&
            (v->setpoint_c <= SETTINGS_MAX_SETPOINT_C) &&
@@ -54,11 +61,33 @@ static int values_valid(const settings_values_t *v)
            (v->temp_gain_permille <= SETTINGS_MAX_GAIN_PERMILLE);
 }
 
-static void load_defaults(settings_values_t *out)
+static int values_valid(const settings_values_t *v)
+{
+    if (base_values_valid(v) == 0) {
+        return 0;
+    }
+    if ((v->sleep_timeout_s < SETTINGS_MIN_SLEEP_TIMEOUT_S) ||
+        (v->sleep_timeout_s > SETTINGS_MAX_SLEEP_TIMEOUT_S)) {
+        return 0;
+    }
+    if (v->display_flip > 1u) {
+        return 0;
+    }
+    if ((v->power_limit_pct < SETTINGS_MIN_POWER_LIMIT_PCT) ||
+        (v->power_limit_pct > SETTINGS_MAX_POWER_LIMIT_PCT)) {
+        return 0;
+    }
+    return 1;
+}
+
+void settings_defaults(settings_values_t *out)
 {
     out->setpoint_c = SETTINGS_DEFAULT_SETPOINT_C;
     out->temp_offset_c = SETTINGS_DEFAULT_OFFSET_C;
     out->temp_gain_permille = SETTINGS_DEFAULT_GAIN_PERMILLE;
+    out->sleep_timeout_s = SETTINGS_DEFAULT_SLEEP_TIMEOUT_S;
+    out->display_flip = SETTINGS_DEFAULT_DISPLAY_FLIP;
+    out->power_limit_pct = SETTINGS_DEFAULT_POWER_LIMIT_PCT;
 }
 
 static void fill_record(const settings_values_t *in)
@@ -71,7 +100,10 @@ static void fill_record(const settings_values_t *in)
     g_record.setpoint_c = in->setpoint_c;
     g_record.temp_offset_c = in->temp_offset_c;
     g_record.temp_gain_permille = in->temp_gain_permille;
-    for (i = 0u; i < 28u; i++) {
+    g_record.sleep_timeout_s = in->sleep_timeout_s;
+    g_record.display_flip = in->display_flip;
+    g_record.power_limit_pct = in->power_limit_pct;
+    for (i = 0u; i < 27u; i++) {
         g_record.reserved[i] = 0u;
     }
     g_record.crc16 = crc16_ccitt((const uint8_t *)&g_record,
@@ -84,24 +116,45 @@ void settings_load(settings_values_t *out)
     uint16_t crc;
     settings_values_t tmp;
 
-    if ((flash->magic != SETTINGS_MAGIC) ||
-        (flash->version != SETTINGS_VERSION)) {
-        load_defaults(out);
+    if (flash->magic != SETTINGS_MAGIC) {
+        settings_defaults(out);
         return;
     }
+
     crc = crc16_ccitt((const uint8_t *)flash,
                       (uint32_t)(sizeof(settings_record_t) - 4u));
     if (crc != flash->crc16) {
-        load_defaults(out);
+        settings_defaults(out);
         return;
     }
+
     tmp.setpoint_c = flash->setpoint_c;
     tmp.temp_offset_c = flash->temp_offset_c;
     tmp.temp_gain_permille = flash->temp_gain_permille;
-    if (values_valid(&tmp) == 0) {
-        load_defaults(out);
+
+    if (flash->version == SETTINGS_VERSION) {
+        tmp.sleep_timeout_s = flash->sleep_timeout_s;
+        tmp.display_flip = flash->display_flip;
+        tmp.power_limit_pct = flash->power_limit_pct;
+        if (values_valid(&tmp) == 0) {
+            settings_defaults(out);
+            return;
+        }
+    } else if (flash->version == SETTINGS_VERSION_V1) {
+        /* v1 records left the new fields' bytes zero: keep the old three
+           values and use defaults for the fields added in v2. */
+        if (base_values_valid(&tmp) == 0) {
+            settings_defaults(out);
+            return;
+        }
+        tmp.sleep_timeout_s = SETTINGS_DEFAULT_SLEEP_TIMEOUT_S;
+        tmp.display_flip = SETTINGS_DEFAULT_DISPLAY_FLIP;
+        tmp.power_limit_pct = SETTINGS_DEFAULT_POWER_LIMIT_PCT;
+    } else {
+        settings_defaults(out);
         return;
     }
+
     *out = tmp;
 }
 

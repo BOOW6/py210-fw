@@ -14,6 +14,7 @@ void display_draw_text(int x, int y, const char *text);
 int display_flush(void);
 uint8_t display_is_ok(void);
 u8g2_t *display_get_u8g2(void);
+void display_set_orientation(uint8_t left_hand);
 
 #ifdef __cplusplus
 }

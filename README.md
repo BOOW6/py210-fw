@@ -12,7 +12,7 @@
   公式 `blanking_us = 2000 + (VBUS_mV - 5000) × 6 / 5`，范围钳位 2..20ms），
   丢弃第一次 PA3 转换后再平均 8 次；9–15V 为线性插值，尚未单独实测
 - 闭环 PID（`Src/control.c`）：100 ms 控制周期，整数 PID，输出按 5V 满功率归一化
-  （`1000` = 5V 满占空比等效功率）；默认设定 200°C，范围 50..300°C：
+  （`1000` = 5V 满占空比等效功率）；默认设定 200°C，范围 50..400°C，过温保护 430°C：
   - 输出按 VBUS² 折算为实际 PWM 占空比，保持不同输入电压下环路增益/功率一致
   - 积分项在误差 ±12°C 内启用并限制在最大输出的 25%，避免 5V 末段爬升过慢和大幅过冲
   - 占空比目标以 1/16 PWM 计数分辨率保存，每 10 ms 做一次占空比抖动（dither），
@@ -25,15 +25,20 @@
   - 中键短按：开/关闭环加热（休眠时短按唤醒）
   - 右键：设定温度 +10°C
   - 左键：设定温度 -10°C
-  - 设定值修改后静置 2 s 自动写入 Flash 配置页（最后 1 页 0x08007F80，128B，CRC16），上电自动恢复
-  - 中键长按约 1 s：停止加热并进入温度校准菜单：
-    - `CAL OFS +00C`：左/右键调整温度偏移（-30..+30°C，步进 1°C）
-    - 短按中键切到 `CAL GAIN 100%`：左/右键调整增益（80%..120%，步进 1%）
-    - 再短按中键或长按中键退出并保存；公式为
-      `T = M + offset + PA3_raw × 0.51 × (gain/1000)`
+  - 设定值修改后静置 2 s 自动写入 Flash 配置页（最后 1 页 0x08007F80，128B，CRC16），上电自动恢复；
+    记录版本 v2（magic `0x43323130`）：setpoint/offset/gain/sleep_timeout_s/display_flip/power_limit_pct；
+    字段布局与 v1 前 12 字节一致，v1 记录通过 CRC 校验后迁移（新字段取默认值）
+  - 中键长按约 1 s：停止加热并进入设置菜单（短按中键切下一项，长按中键任意位置退出并保存；最后一项 `RESET` 需左键选 NO、右键选 YES 后短按中键确认，YES 时恢复默认并立即保存）：
+    - `CAL OFS +00C`：左/右键调整温度偏移（-50..+50°C，步进 1°C）
+    - `CAL GAIN 100%`：左/右键调整增益（80%..120%，步进 1%）
+    - `SLEEP  60S`：休眠时间，左/右键在 30/60/120/300 s 间切换（默认 60 s）
+    - `ROT RIGHT` / `ROT LEFT`：右手/左手模式（左手模式显示旋转 180° 并交换 PA0/PA2）
+    - `PWR 100%`：功率限幅，50%..100%（步进 10%，只能低于电阻热预算上限，不能超过）
+    - `RESET NO/YES`：恢复全部设置默认值并保存
+    - 公式为 `T = M + offset + PA3_raw × 0.51 × (gain/1000)`
   - 未插头（PA3 开路饱和）、传感器失败或 VBUS < 3.5 V 时拒绝开启；
-    加热中检测到异常、温度 >= 350°C 立即关断
-  - 无按键且 U10 无振动 60 s 后进入休眠 `SLP`，关断加热；检测到 U10 振动或按键后自动恢复加热
+    加热中检测到异常、温度 >= 430°C 立即关断
+  - 无按键且 U10 无振动达到休眠时间（默认 60 s，可在菜单设置）后进入休眠 `SLP`，关断加热；检测到 U10 振动或按键后自动恢复加热
   - 连续加热 10 分钟强制关断（OFF），需重新按键开启
 - OLED 显示：`C210 PID 200 OFF/ON /SLP` / `T 21 D00% V4.86` / `A0000 M21 L0M0R0`
   （`T` 烙铁温度、`D` 实际 PWM 占空比整数百分比、`V` VBUS、`A` PA3 raw、`M` MCU 温度、`L/M/R` 按键；
@@ -142,6 +147,7 @@ cmake --build --preset release
 - `g_dbg_pid_out`（按 5V 满功率归一化，1000=5V 100%等效）、`g_dbg_pid_i`、`g_dbg_poll_ms`
 - `g_dbg_duty_cap`（当前 VBUS 下电阻限定的占空比计数上限，1200=100%）、`g_dbg_max_out`
 - `g_dbg_temp_offset_c`、`g_dbg_temp_gain_permille`、`g_dbg_menu_mode`、`g_dbg_settings_save_ok`、`g_dbg_settings_saves`
+- `g_dbg_settings_resets`、`g_dbg_sleep_timeout_s`、`g_dbg_left_hand`、`g_dbg_power_limit_pct`
 - `g_dbg_duty_target`（目标平均占空比计数）、`g_dbg_duty_q4`（1/16 计数单位目标）
 - 遥测环形缓冲（仅加热时记录，每 400 ms 一条，64 条）：`g_trace_temp_x10`、`g_trace_out`、
   `g_trace_duty`、`g_trace_i`，以及 `g_trace_idx`、`g_trace_count`
@@ -169,6 +175,7 @@ A0000 T23 M23
 - `HardFault_Handler`/`NMI_Handler` 会立即清 TIM1 `MOE`、把 PB0 强制为推挽输出低，
   防止异常时 PWM 继续输出。
 - 启用独立看门狗 IWDG（LSI/32/1024，约 1s）：主循环持续喂狗，程序卡死时复位回到默认关断状态。
+  同时设置 DBGMCU `APBFZ1.DBG_IWDG_STOP`，调试器 halt 内核时冻结 IWDG（halt >1s 不再复位，正常运行不变）。
 - 测温前必须 `heater_suspend_for_sample()` 并等待 `HEATER_BLANKING_US`（150 µs），
   避免 PWM 开关耦合使 PA3 饱和。
 
@@ -192,6 +199,7 @@ A0000 T23 M23
   v4 加入 HardFault 强制关断与 60s 无活动休眠后：debug RAM 2440 B / Flash 12492 B；release RAM 2440 B / Flash 11364 B。
   v4.1 加入 IWDG 后：debug RAM 2440 B / Flash 12608 B；release RAM 2440 B / Flash 11460 B。
   v5 加入温度校准/设定值掉电保存后：debug RAM 2360 B / Flash 14540 B；release RAM 2360 B / Flash 12972 B。
+  v6 加入 400°C 量程、设置菜单（SLEEP/ROT/PWR/RESET）、配置页 v2（兼容 v1 迁移）与 IWDG 调试冻结：debug RAM 2376 B / Flash 15480 B；release RAM 2368 B / Flash 13904 B。
 - 确认 PB0 输出低，RCC_ICSCR=0x015892fc（24 MHz trim 正确）。
 - OLED 对应显示应为：
   `C210 BRINGUP V0` / `V4.86 L0M0R0U1` / `A4077 TOPN M23`。

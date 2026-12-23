@@ -1,6 +1,7 @@
 #include "sensors.h"
 
 #include "py32f0xx.h"
+#include "settings.h"
 #include "py32f0xx_ll_adc.h"
 #include "py32f0xx_ll_bus.h"
 #include "py32f0xx_ll_gpio.h"
@@ -67,15 +68,15 @@ static int read_average(uint32_t channel, uint32_t samples, uint32_t shift,
 
 void sensors_set_calibration(int16_t offset_c, int16_t gain_permille)
 {
-    if (offset_c < -30) {
-        offset_c = -30;
-    } else if (offset_c > 30) {
-        offset_c = 30;
+    if (offset_c < SETTINGS_MIN_OFFSET_C) {
+        offset_c = SETTINGS_MIN_OFFSET_C;
+    } else if (offset_c > SETTINGS_MAX_OFFSET_C) {
+        offset_c = SETTINGS_MAX_OFFSET_C;
     }
-    if (gain_permille < 800) {
-        gain_permille = 800;
-    } else if (gain_permille > 1200) {
-        gain_permille = 1200;
+    if (gain_permille < SETTINGS_MIN_GAIN_PERMILLE) {
+        gain_permille = SETTINGS_MIN_GAIN_PERMILLE;
+    } else if (gain_permille > SETTINGS_MAX_GAIN_PERMILLE) {
+        gain_permille = SETTINGS_MAX_GAIN_PERMILLE;
     }
     g_temp_offset_c = offset_c;
     g_temp_gain_permille = gain_permille;

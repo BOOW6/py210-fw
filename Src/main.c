@@ -12,11 +12,10 @@
 #define DISPLAY_PERIOD_MS  200u
 #define SETPOINT_DEFAULT_C 200
 #define SETPOINT_MIN_C     50
-#define SETPOINT_MAX_C     300
+#define SETPOINT_MAX_C     SETTINGS_MAX_SETPOINT_C
 #define SETPOINT_STEP_C    10
-#define SLEEP_TIMEOUT_MS   60000u
 #define HEAT_TIMEOUT_MS    600000u
-#define TEMP_TRIP_C        350
+#define TEMP_TRIP_C        430
 #define VBUS_MIN_HEAT_MV   3500u
 #define KEY_LOCKOUT_MS     50u
 #define MID_LONG_PRESS_MS  1000u
@@ -24,6 +23,10 @@
 #define MENU_NONE          0u
 #define MENU_OFFSET        1u
 #define MENU_GAIN          2u
+#define MENU_SLEEP         3u
+#define MENU_ROT           4u
+#define MENU_POWER         5u
+#define MENU_RESET         6u
 #define DITHER_PERIOD_MS   10u
 #define TRACE_LEN          32u
 #define VBUS_REF_MV        5000u
@@ -62,6 +65,10 @@ volatile int16_t g_dbg_temp_gain_permille;
 volatile uint8_t g_dbg_menu_mode;
 volatile uint8_t g_dbg_settings_save_ok;
 volatile uint32_t g_dbg_settings_saves;
+volatile uint32_t g_dbg_settings_resets;
+volatile uint16_t g_dbg_sleep_timeout_s;
+volatile uint8_t g_dbg_left_hand;
+volatile uint8_t g_dbg_power_limit_pct;
 volatile uint8_t g_trace_idx;
 volatile uint8_t g_trace_count;
 volatile int16_t g_trace_temp_x10[TRACE_LEN];
@@ -80,6 +87,7 @@ static uint32_t g_last_key_ms;
 static uint8_t g_prev_left;
 static uint8_t g_prev_right;
 static uint8_t g_menu_mode;
+static uint8_t g_reset_confirm;
 static uint8_t g_mid_down;
 static uint8_t g_mid_long_sent;
 static uint32_t g_mid_down_ms;
@@ -164,6 +172,7 @@ static uint16_t duty_cap_from_resistor(uint16_t vbus_mv)
     if (cap > HEATER_PWM_PERIOD) {
         cap = HEATER_PWM_PERIOD;
     }
+    cap = (cap * (uint32_t)g_cfg.power_limit_pct) / 100u;
     return (uint16_t)cap;
 }
 
@@ -255,6 +264,9 @@ static void update_debug(void)
     g_dbg_temp_offset_c = g_cfg.temp_offset_c;
     g_dbg_temp_gain_permille = g_cfg.temp_gain_permille;
     g_dbg_menu_mode = g_menu_mode;
+    g_dbg_sleep_timeout_s = g_cfg.sleep_timeout_s;
+    g_dbg_left_hand = g_cfg.display_flip;
+    g_dbg_power_limit_pct = g_cfg.power_limit_pct;
 }
 
 static void render_screen(void)
@@ -279,10 +291,24 @@ static void render_screen(void)
                 p = append_uint(p, (uint32_t)g_cfg.temp_offset_c, 2, '0');
             }
             p = append_char(p, 'C');
-        } else {
+        } else if (g_menu_mode == MENU_GAIN) {
             p = append_text(p, "CAL GAIN ");
             p = append_uint(p, ((uint32_t)g_cfg.temp_gain_permille + 5u) / 10u, 3, ' ');
             p = append_char(p, '%');
+        } else if (g_menu_mode == MENU_SLEEP) {
+            p = append_text(p, "SLEEP ");
+            p = append_uint(p, (uint32_t)g_cfg.sleep_timeout_s, 3, ' ');
+            p = append_char(p, 'S');
+        } else if (g_menu_mode == MENU_ROT) {
+            p = append_text(p, "ROT ");
+            p = append_text(p, (g_cfg.display_flip != 0u) ? "LEFT" : "RIGHT");
+        } else if (g_menu_mode == MENU_POWER) {
+            p = append_text(p, "PWR ");
+            p = append_uint(p, (uint32_t)g_cfg.power_limit_pct, 3, ' ');
+            p = append_char(p, '%');
+        } else {
+            p = append_text(p, "RESET ");
+            p = append_text(p, (g_reset_confirm != 0u) ? "YES" : "NO");
         }
         *p = '\0';
         display_draw_text(0, 0, row0);
@@ -307,8 +333,11 @@ static void render_screen(void)
         display_draw_text(0, 10, row1);
 
         p = row2;
-        p = append_text(p, "L- R+ M:");
-        p = append_text(p, (g_menu_mode == MENU_OFFSET) ? "GAIN" : "SAVE");
+        if (g_menu_mode == MENU_RESET) {
+            p = append_text(p, "L:NO R:YES M:OK");
+        } else {
+            p = append_text(p, "L- R+ M:NEXT");
+        }
         *p = '\0';
         display_draw_text(0, 20, row2);
         return;
@@ -423,34 +452,73 @@ static void trace_reset(void)
     g_trace_decim = 0u;
 }
 
+static const uint16_t k_sleep_options[] = {30u, 60u, 120u, 300u};
+
+static uint8_t sleep_option_index(uint16_t value)
+{
+    uint8_t i;
+
+    for (i = 0u; i < 4u; i++) {
+        if (k_sleep_options[i] == value) {
+            return i;
+        }
+    }
+    return 1u;
+}
+
+static void apply_settings(void)
+{
+    g_setpoint_c = g_cfg.setpoint_c;
+    sensors_set_calibration(g_cfg.temp_offset_c, g_cfg.temp_gain_permille);
+    input_set_swap_left_right(g_cfg.display_flip);
+    display_set_orientation(g_cfg.display_flip);
+}
+
+static void save_settings(void)
+{
+    board_watchdog_feed();
+    g_dbg_settings_save_ok = (uint8_t)(settings_save(&g_cfg) ? 1u : 0u);
+    if (g_dbg_settings_save_ok != 0u) {
+        g_dbg_settings_saves++;
+        g_setpoint_dirty = 0u;
+    }
+}
+
 static void handle_mid_long(uint32_t now)
 {
     if (g_menu_mode == MENU_NONE) {
         stop_heating();
         g_menu_mode = MENU_OFFSET;
+        g_reset_confirm = 0u;
         g_last_activity_ms = now;
     } else {
         g_menu_mode = MENU_NONE;
-        board_watchdog_feed();
-        g_dbg_settings_save_ok = (uint8_t)(settings_save(&g_cfg) ? 1u : 0u);
-        if (g_dbg_settings_save_ok != 0u) {
-            g_dbg_settings_saves++;
-            g_setpoint_dirty = 0u;
-        }
+        g_reset_confirm = 0u;
+        save_settings();
     }
 }
 
 static void handle_mid_short(uint32_t now)
 {
-    if (g_menu_mode == MENU_OFFSET) {
-        g_menu_mode = MENU_GAIN;
-    } else if (g_menu_mode == MENU_GAIN) {
-        g_menu_mode = MENU_NONE;
-        board_watchdog_feed();
-        g_dbg_settings_save_ok = (uint8_t)(settings_save(&g_cfg) ? 1u : 0u);
-        if (g_dbg_settings_save_ok != 0u) {
-            g_dbg_settings_saves++;
-            g_setpoint_dirty = 0u;
+    if (g_menu_mode != MENU_NONE) {
+        if (g_menu_mode == MENU_RESET) {
+            uint8_t do_reset = g_reset_confirm;
+            g_menu_mode = MENU_NONE;
+            g_reset_confirm = 0u;
+            if (do_reset != 0u) {
+                settings_defaults(&g_cfg);
+                apply_settings();
+                control_reset(&g_control);
+                g_dbg_settings_resets++;
+            }
+            save_settings();
+            if ((do_reset != 0u) && (g_dbg_settings_save_ok == 0u)) {
+                g_setpoint_dirty = 1u;
+                g_setpoint_dirty_ms = now;
+            }
+        } else {
+            g_menu_mode++;
+            g_reset_confirm = 0u;
         }
     } else if (g_sleep_active != 0u) {
         start_heating(now);
@@ -523,6 +591,31 @@ static void handle_keys(uint32_t now)
                     }
                 }
                 sensors_set_calibration(g_cfg.temp_offset_c, g_cfg.temp_gain_permille);
+            } else if (g_menu_mode == MENU_SLEEP) {
+                uint8_t idx = sleep_option_index(g_cfg.sleep_timeout_s);
+                if (left_edge != 0u) {
+                    idx = (uint8_t)((idx == 0u) ? 3u : (idx - 1u));
+                } else {
+                    idx = (uint8_t)((idx == 3u) ? 0u : (idx + 1u));
+                }
+                g_cfg.sleep_timeout_s = k_sleep_options[idx];
+            } else if (g_menu_mode == MENU_ROT) {
+                g_cfg.display_flip = (left_edge != 0u) ? 0u : 1u;
+                input_set_swap_left_right(g_cfg.display_flip);
+                display_set_orientation(g_cfg.display_flip);
+            } else if (g_menu_mode == MENU_POWER) {
+                if (left_edge != 0u) {
+                    if ((int32_t)g_cfg.power_limit_pct - 10 >= SETTINGS_MIN_POWER_LIMIT_PCT) {
+                        g_cfg.power_limit_pct = (uint8_t)(g_cfg.power_limit_pct - 10u);
+                    }
+                }
+                if (right_edge != 0u) {
+                    if ((int32_t)g_cfg.power_limit_pct + 10 <= SETTINGS_MAX_POWER_LIMIT_PCT) {
+                        g_cfg.power_limit_pct = (uint8_t)(g_cfg.power_limit_pct + 10u);
+                    }
+                }
+            } else if (g_menu_mode == MENU_RESET) {
+                g_reset_confirm = (right_edge != 0u) ? 1u : 0u;
             } else {
                 if (g_sleep_active != 0u) {
                     start_heating(now);
@@ -570,8 +663,7 @@ int main(void)
     g_dbg_display_ok = display_is_ok();
 
     settings_load(&g_cfg);
-    g_setpoint_c = g_cfg.setpoint_c;
-    sensors_set_calibration(g_cfg.temp_offset_c, g_cfg.temp_gain_permille);
+    apply_settings();
 
     input_poll(&g_input);
     g_prev_left = g_input.left;
@@ -604,7 +696,8 @@ int main(void)
         }
 
         if ((g_heat_request != 0u) &&
-            ((uint32_t)(now - g_last_activity_ms) >= SLEEP_TIMEOUT_MS)) {
+            ((uint32_t)(now - g_last_activity_ms) >=
+             (uint32_t)g_cfg.sleep_timeout_s * 1000u)) {
             enter_sleep();
         }
 
