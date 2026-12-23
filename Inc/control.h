@@ -7,8 +7,6 @@
 extern "C" {
 #endif
 
-#define CONTROL_MAX_OUTPUT 200u /* 0.1% units -> 20% duty */
-
 typedef struct {
     int32_t integral;
     int32_t temp_filt_x10;

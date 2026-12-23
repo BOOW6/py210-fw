@@ -17,6 +17,11 @@
 #define TEMP_TRIP_C        350
 #define VBUS_MIN_HEAT_MV   3500u
 #define KEY_LOCKOUT_MS     50u
+#define VBUS_REF_MV        5000u
+#define RES_TOP_OHM        235u   /* two 470R in parallel */
+#define RES_BOT_OHM        100u
+#define RES_470_OHM        470u
+#define RES_470_ALLOW_UW   ((125000u * 65u) / 85u) /* 125mW, 65C rise */
 
 volatile uint32_t g_dbg_uptime_ms;
 volatile uint16_t g_dbg_pa3_raw;
@@ -38,6 +43,8 @@ volatile int16_t g_dbg_setpoint_c;
 volatile uint16_t g_dbg_pid_out;
 volatile int32_t g_dbg_pid_i;
 volatile uint16_t g_dbg_poll_ms;
+volatile uint16_t g_dbg_duty_cap;
+volatile uint16_t g_dbg_max_out;
 
 static input_state_t g_input;
 static sensors_state_t g_sensors;
@@ -88,10 +95,53 @@ static int can_heat(void)
            (g_sensors.vbus_mv >= VBUS_MIN_HEAT_MV);
 }
 
+/* Gate divider on-state power per 470R:
+   P = (VBUS*235/335)^2 / 470. Average power scales with duty, so limit
+   duty to keep each 470R within 125mW * (65C/85C) ~= 95.6mW average. */
+static uint16_t duty_cap_from_resistor(uint16_t vbus_mv)
+{
+    uint32_t vtop_mv = ((uint32_t)vbus_mv * RES_TOP_OHM) / (RES_TOP_OHM + RES_BOT_OHM);
+    uint32_t p_on_uw;
+    uint32_t cap;
+
+    if (vtop_mv == 0u) {
+        return HEATER_PWM_PERIOD;
+    }
+    p_on_uw = (vtop_mv * vtop_mv) / RES_470_OHM;
+    if (p_on_uw == 0u) {
+        return HEATER_PWM_PERIOD;
+    }
+    cap = ((uint32_t)HEATER_PWM_PERIOD * RES_470_ALLOW_UW) / p_on_uw;
+    if (cap > HEATER_PWM_PERIOD) {
+        cap = HEATER_PWM_PERIOD;
+    }
+    return (uint16_t)cap;
+}
+
 /* PID output is normalized to 5V power: out=1000 means 100% duty at 5V.
    At higher VBUS, scale PWM duty by (5V/VBUS)^2 so loop gain and power
-   stay constant and keep the same 20% equivalent power ceiling. */
-static uint16_t duty_from_power_output(uint16_t out, uint16_t vbus_mv)
+   stay constant; max_out corresponds to the resistor-limited duty cap. */
+static uint16_t max_power_output(uint16_t vbus_mv, uint16_t duty_cap)
+{
+    uint32_t vd = ((uint32_t)vbus_mv + 50u) / 100u;
+    uint32_t out_at_5v;
+    uint32_t out;
+
+    if (vd < 50u) {
+        vd = 50u;
+    } else if (vd > 300u) {
+        vd = 300u;
+    }
+    out_at_5v = ((uint32_t)duty_cap * 1000u + 600u) / HEATER_PWM_PERIOD;
+    out = (out_at_5v * vd * vd + 1250u) / 2500u;
+    if (out > 65535u) {
+        out = 65535u;
+    }
+    return (uint16_t)out;
+}
+
+static uint16_t duty_from_power_output(uint16_t out, uint16_t vbus_mv,
+                                       uint16_t duty_cap)
 {
     uint32_t vd = ((uint32_t)vbus_mv + 50u) / 100u;
     uint32_t max_duty = ((uint32_t)out * HEATER_PWM_PERIOD + 500u) / 1000u;
@@ -105,6 +155,9 @@ static uint16_t duty_from_power_output(uint16_t out, uint16_t vbus_mv)
     scaled = ((uint32_t)out * 3000u + (vd * vd) / 2u) / (vd * vd);
     if (scaled > max_duty) {
         scaled = max_duty;
+    }
+    if (scaled > duty_cap) {
+        scaled = duty_cap;
     }
     if (scaled > HEATER_PWM_PERIOD) {
         scaled = HEATER_PWM_PERIOD;
@@ -304,13 +357,19 @@ int main(void)
                     stop_heating();
                     g_dbg_heat_trips++;
                 } else {
+                    uint16_t duty_cap = duty_cap_from_resistor(g_sensors.vbus_mv);
+                    uint16_t max_out = max_power_output(g_sensors.vbus_mv, duty_cap);
                     uint16_t out = control_step(&g_control, g_setpoint_c,
-                                                g_sensors.tip_c_x10,
-                                                CONTROL_MAX_OUTPUT);
-                    uint16_t duty = duty_from_power_output(out, g_sensors.vbus_mv);
+                                                g_sensors.tip_c_x10, max_out);
+                    uint16_t duty = duty_from_power_output(out, g_sensors.vbus_mv,
+                                                           duty_cap);
+                    g_dbg_duty_cap = duty_cap;
+                    g_dbg_max_out = max_out;
                     heater_set_duty(duty);
                 }
             } else {
+                g_dbg_duty_cap = duty_cap_from_resistor(g_sensors.vbus_mv);
+                g_dbg_max_out = max_power_output(g_sensors.vbus_mv, g_dbg_duty_cap);
                 heater_disable();
             }
         }
