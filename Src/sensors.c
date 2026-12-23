@@ -10,6 +10,41 @@ static uint8_t g_first_conversion = 1u;
 static int16_t g_temp_offset_c;
 static int16_t g_temp_gain_permille = 1000;
 
+#define TEMP_LUT_POINTS 10u
+#define TEMP_LUT_STEP   455u /* 9 segments cover PA3 raw 0..4095 */
+
+/* 10-point table over PA3 raw (step 455 counts), values are tip-sensor delta
+   temperature in 0.1 C above the cold junction.
+   Default slope is 0.3838 C/count (1 LSB = 3.3 V / 4096 = 0.8057 mV,
+   / 221 = 3.646 uV, / 9.5 uV/C = 0.3838 C). Re-calibration only needs to
+   replace these entries. */
+static const int16_t k_tip_lut_x10[TEMP_LUT_POINTS] = {
+    0, 1747, 3494, 5242, 6989, 8736, 10483, 12230, 13978, 15725
+};
+
+static int32_t tip_delta_x10_from_lut(uint16_t pa3_raw)
+{
+    uint32_t idx;
+    uint32_t rem;
+    int32_t y0;
+    int32_t y1;
+
+    if (pa3_raw > 4095u) {
+        pa3_raw = 4095u;
+    }
+    idx = (uint32_t)pa3_raw / TEMP_LUT_STEP;
+    if (idx >= (TEMP_LUT_POINTS - 1u)) {
+        idx = TEMP_LUT_POINTS - 2u;
+    }
+    rem = (uint32_t)pa3_raw - idx * TEMP_LUT_STEP;
+    if (rem > TEMP_LUT_STEP) {
+        rem = TEMP_LUT_STEP;
+    }
+    y0 = k_tip_lut_x10[idx];
+    y1 = k_tip_lut_x10[idx + 1u];
+    return y0 + ((y1 - y0) * (int32_t)rem) / (int32_t)TEMP_LUT_STEP;
+}
+
 static void delay_loop(uint32_t count)
 {
     while (count--) {
@@ -183,7 +218,7 @@ void sensors_poll(sensors_state_t *state)
     } else {
         state->tip_open = 0u;
         tip_x10 = (mcu_c * 10) + (g_temp_offset_c * 10) +
-                  ((((int32_t)pa3 * 51 * g_temp_gain_permille) + 5000) / 10000);
+                  (((tip_delta_x10_from_lut(pa3) * g_temp_gain_permille) + 500) / 1000);
         if (tip_x10 >= 0) {
             tip_c = (tip_x10 + 5) / 10;
         } else {

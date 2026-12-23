@@ -35,14 +35,17 @@
     - `ROT RIGHT` / `ROT LEFT`：右手/左手模式（左手模式显示旋转 180° 并交换 PA0/PA2）
     - `PWR 100%`：功率限幅，50%..100%（步进 10%，只能低于电阻热预算上限，不能超过）
     - `RESET NO/YES`：恢复全部设置默认值并保存
-    - 公式为 `T = M + offset + PA3_raw × 0.51 × (gain/1000)`
+    - 公式为 `T = M + offset + LUT(PA3_raw) × (gain/1000)`；LUT 为 10 点表（PA3 0..4095，步长 455，线性插值），
+      初始斜率 0.384°C/count（3.3V/4096÷221÷9.5µV/°C），后续标定只替换 `sensors.c` 的 `k_tip_lut_x10` 表
   - 未插头（PA3 开路饱和）、传感器失败或 VBUS < 3.5 V 时拒绝开启；
     加热中检测到异常、温度 >= 430°C 立即关断
   - 无按键且 U10 无振动达到休眠时间（默认 60 s，可在菜单设置）后进入休眠 `SLP`，关断加热；检测到 U10 振动或按键后自动恢复加热
   - 连续加热 10 分钟强制关断（OFF），需重新按键开启
-- OLED 显示：`C210 PID 200 OFF/ON /SLP` / `T 21 D00% V4.86` / `A0000 M21 L0M0R0`
-  （`T` 烙铁温度、`D` 实际 PWM 占空比整数百分比、`V` VBUS、`A` PA3 raw、`M` MCU 温度、`L/M/R` 按键；
-  20V 时实际占空比约 1%，屏幕显示 `D01%` 属正常）
+- OLED 首屏（大字 3x）：左侧 54px 为 3x 放大温度（`OPN`/负数/0–999），右侧 x=58 四行：
+  `ON 200`/`OFF400`/`SLP400`、`V4.86`、`D01%`（2s 平均占空比）、`P 8.9W`（预估近期平均功率，0.1W）
+  - 功率模型：`R_total(T) = 2.8Ω × (1 + 0.0006/°C × (T_tip − 25°C))`，`P = VBUS²/R_total(T) × avg_duty`；
+    宏 `R_COLD_TOTAL_MILLIOHM=2800`、`R_HOT_ALPHA_MILLI_PER_C=600`（`main.c`），待外部电流表实测后收口
+  - 设置菜单仍为旧 3 行文本布局（下一轮重做）
 
 v1 手动 PWM 与测温已在 5V 实机验证；v2 闭环参数尚待实机验证和整定。
 
@@ -148,6 +151,7 @@ cmake --build --preset release
 - `g_dbg_duty_cap`（当前 VBUS 下电阻限定的占空比计数上限，1200=100%）、`g_dbg_max_out`
 - `g_dbg_temp_offset_c`、`g_dbg_temp_gain_permille`、`g_dbg_menu_mode`、`g_dbg_settings_save_ok`、`g_dbg_settings_saves`
 - `g_dbg_settings_resets`、`g_dbg_sleep_timeout_s`、`g_dbg_left_hand`、`g_dbg_power_limit_pct`
+- `g_dbg_avg_duty_q4`、`g_dbg_power_x10`、`g_dbg_r_total_mohm`
 - `g_dbg_duty_target`（目标平均占空比计数）、`g_dbg_duty_q4`（1/16 计数单位目标）
 - 遥测环形缓冲（仅加热时记录，每 400 ms 一条，64 条）：`g_trace_temp_x10`、`g_trace_out`、
   `g_trace_duty`、`g_trace_i`，以及 `g_trace_idx`、`g_trace_count`
@@ -200,6 +204,7 @@ A0000 T23 M23
   v4.1 加入 IWDG 后：debug RAM 2440 B / Flash 12608 B；release RAM 2440 B / Flash 11460 B。
   v5 加入温度校准/设定值掉电保存后：debug RAM 2360 B / Flash 14540 B；release RAM 2360 B / Flash 12972 B。
   v6 加入 400°C 量程、设置菜单（SLEEP/ROT/PWR/RESET）、配置页 v2（兼容 v1 迁移）与 IWDG 调试冻结：debug RAM 2376 B / Flash 15480 B；release RAM 2368 B / Flash 13904 B。
+  v7 加入新首屏（3x 大字 + 右侧 4 行）、10 点温度 LUT（0.384°C/count 初始）与 R_total(T) 功率估算：debug RAM 2432 B / Flash 16284 B；release RAM 2424 B / Flash 14704 B。
 - 确认 PB0 输出低，RCC_ICSCR=0x015892fc（24 MHz trim 正确）。
 - OLED 对应显示应为：
   `C210 BRINGUP V0` / `V4.86 L0M0R0U1` / `A4077 TOPN M23`。

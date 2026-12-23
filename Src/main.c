@@ -34,6 +34,9 @@
 #define RES_BOT_OHM        100u
 #define RES_470_OHM        470u
 #define RES_470_ALLOW_UW   ((125000u * 65u) / 85u) /* 125mW, 65C rise */
+#define R_COLD_TOTAL_MILLIOHM    2800u /* R_COLD_TOTAL_OHM = 2.8 (2.5R tip + 0.3R wiring) */
+#define R_HOT_ALPHA_MILLI_PER_C  600u  /* R_HOT_ALPHA = 0.0006 /C */
+#define POWER_AVG_SAMPLES   20u        /* 20 x 100 ms = 2 s */
 
 volatile uint32_t g_dbg_uptime_ms;
 volatile uint16_t g_dbg_pa3_raw;
@@ -69,6 +72,9 @@ volatile uint32_t g_dbg_settings_resets;
 volatile uint16_t g_dbg_sleep_timeout_s;
 volatile uint8_t g_dbg_left_hand;
 volatile uint8_t g_dbg_power_limit_pct;
+volatile uint16_t g_dbg_avg_duty_q4;
+volatile uint16_t g_dbg_power_x10;
+volatile uint16_t g_dbg_r_total_mohm;
 volatile uint8_t g_trace_idx;
 volatile uint8_t g_trace_count;
 volatile int16_t g_trace_temp_x10[TRACE_LEN];
@@ -100,6 +106,12 @@ static uint32_t g_duty_target_q4;
 static uint32_t g_duty_acc_q4;
 static uint16_t g_duty_cap_active;
 static uint8_t g_trace_decim;
+static uint16_t g_duty_hist[POWER_AVG_SAMPLES];
+static uint8_t g_duty_hist_idx;
+static uint8_t g_duty_hist_count;
+static uint32_t g_duty_hist_sum;
+static uint16_t g_avg_duty_q4;
+static uint16_t g_power_x10;
 
 static char *append_char(char *p, char c)
 {
@@ -131,6 +143,59 @@ static char *append_uint(char *p, uint32_t value, int min_width, char pad)
         *p++ = tmp[--n];
     }
     return p;
+}
+
+static uint16_t r_total_milliohm(int16_t tip_c)
+{
+    int32_t dt = (int32_t)tip_c - 25;
+    uint32_t r;
+
+    if (dt < 0) {
+        dt = 0;
+    } else if (dt > 500) {
+        dt = 500;
+    }
+    r = R_COLD_TOTAL_MILLIOHM +
+        ((uint32_t)dt * R_COLD_TOTAL_MILLIOHM * R_HOT_ALPHA_MILLI_PER_C) / 1000000u;
+    return (uint16_t)r;
+}
+
+static void power_average_reset(void)
+{
+    g_duty_hist_idx = 0u;
+    g_duty_hist_count = 0u;
+    g_duty_hist_sum = 0u;
+    g_avg_duty_q4 = 0u;
+    g_power_x10 = 0u;
+}
+
+static void power_average_push(uint16_t duty_q4, uint16_t vbus_mv, int16_t tip_c)
+{
+    uint32_t full_mw;
+    uint16_t r_mohm;
+
+    if (vbus_mv > 24000u) {
+        vbus_mv = 24000u;
+    }
+    if (g_duty_hist_count < POWER_AVG_SAMPLES) {
+        g_duty_hist[g_duty_hist_idx] = duty_q4;
+        g_duty_hist_sum += duty_q4;
+        g_duty_hist_count++;
+    } else {
+        g_duty_hist_sum -= g_duty_hist[g_duty_hist_idx];
+        g_duty_hist[g_duty_hist_idx] = duty_q4;
+        g_duty_hist_sum += duty_q4;
+    }
+    g_duty_hist_idx++;
+    if (g_duty_hist_idx >= POWER_AVG_SAMPLES) {
+        g_duty_hist_idx = 0u;
+    }
+
+    g_avg_duty_q4 = (uint16_t)(g_duty_hist_sum / g_duty_hist_count);
+    r_mohm = r_total_milliohm(tip_c);
+    /* full_mw: power at 100% duty in mW; avg_q4/19200 is the duty ratio. */
+    full_mw = ((uint32_t)vbus_mv * vbus_mv) / r_mohm;
+    g_power_x10 = (uint16_t)((full_mw * g_avg_duty_q4) / 1920000u);
 }
 
 static int can_heat(void)
@@ -267,6 +332,9 @@ static void update_debug(void)
     g_dbg_sleep_timeout_s = g_cfg.sleep_timeout_s;
     g_dbg_left_hand = g_cfg.display_flip;
     g_dbg_power_limit_pct = g_cfg.power_limit_pct;
+    g_dbg_avg_duty_q4 = g_avg_duty_q4;
+    g_dbg_power_x10 = g_power_x10;
+    g_dbg_r_total_mohm = r_total_milliohm(g_sensors.tip_c);
 }
 
 static void render_screen(void)
@@ -274,8 +342,9 @@ static void render_screen(void)
     char row0[17];
     char row1[17];
     char row2[17];
+    char big[4];
+    char line[8];
     char *p;
-    uint32_t percent;
 
     display_clear();
 
@@ -343,10 +412,33 @@ static void render_screen(void)
         return;
     }
 
-    p = row0;
-    p = append_text(p, "C210 PID ");
-    p = append_uint(p, (uint32_t)g_setpoint_c, 3, ' ');
-    p = append_char(p, ' ');
+    if (g_sensors.tip_open != 0u) {
+        big[0] = 'O';
+        big[1] = 'P';
+        big[2] = 'N';
+        big[3] = '\0';
+    } else if (g_sensors.tip_c < 0) {
+        int32_t mag = -(int32_t)g_sensors.tip_c;
+        if (mag > 99) {
+            mag = 99;
+        }
+        p = big;
+        p = append_char(p, '-');
+        p = append_uint(p, (uint32_t)mag, 2, ' ');
+        *p = '\0';
+    } else if (g_sensors.tip_c > 999) {
+        big[0] = '9';
+        big[1] = '9';
+        big[2] = '9';
+        big[3] = '\0';
+    } else {
+        p = big;
+        p = append_uint(p, (uint32_t)g_sensors.tip_c, 3, ' ');
+        *p = '\0';
+    }
+    display_draw_text_x3(0, 1, big);
+
+    p = line;
     if (g_heat_request != 0u) {
         p = append_text(p, "ON ");
     } else if (g_sleep_active != 0u) {
@@ -354,55 +446,39 @@ static void render_screen(void)
     } else {
         p = append_text(p, "OFF");
     }
+    p = append_uint(p, (uint32_t)g_setpoint_c, 3, ' ');
     *p = '\0';
-    display_draw_text(0, 0, row0);
+    display_draw_text(58, 0, line);
 
-    p = row1;
-    p = append_char(p, 'T');
-    if (g_sensors.tip_open != 0u) {
-        p = append_char(p, 'O');
-        p = append_char(p, 'P');
-        p = append_char(p, 'N');
-    } else if (g_sensors.tip_c < 0) {
-        p = append_char(p, '-');
-        p = append_uint(p, (uint32_t)(-g_sensors.tip_c), 2, '0');
-    } else {
-        p = append_uint(p, (uint32_t)g_sensors.tip_c, 3, ' ');
-    }
-    p = append_char(p, ' ');
-    percent = ((uint32_t)heater_get_duty() * 100u + (HEATER_PWM_PERIOD / 2u)) /
-              HEATER_PWM_PERIOD;
-    p = append_char(p, 'D');
-    p = append_uint(p, percent, 2, '0');
-    p = append_char(p, '%');
-    p = append_char(p, ' ');
+    p = line;
     p = append_char(p, 'V');
     p = append_uint(p, (uint32_t)g_sensors.vbus_mv / 1000u, 1, ' ');
     p = append_char(p, '.');
     p = append_uint(p, ((uint32_t)g_sensors.vbus_mv % 1000u) / 10u, 2, '0');
     *p = '\0';
-    display_draw_text(0, 10, row1);
+    display_draw_text(58, 8, line);
 
-    p = row2;
-    p = append_char(p, 'A');
-    p = append_uint(p, g_sensors.pa3_raw, 4, '0');
-    p = append_char(p, ' ');
-    p = append_char(p, 'M');
-    if (g_sensors.mcu_c < 0) {
-        p = append_char(p, '-');
-        p = append_uint(p, (uint32_t)(-g_sensors.mcu_c), 1, '0');
-    } else {
-        p = append_uint(p, (uint32_t)g_sensors.mcu_c, 2, ' ');
-    }
-    p = append_char(p, ' ');
-    p = append_char(p, 'L');
-    p = append_char(p, (char)('0' + g_input.left));
-    p = append_char(p, 'M');
-    p = append_char(p, (char)('0' + g_input.mid));
-    p = append_char(p, 'R');
-    p = append_char(p, (char)('0' + g_input.right));
+    p = line;
+    p = append_char(p, 'D');
+    p = append_uint(p, ((uint32_t)g_avg_duty_q4 * 100u + 9600u) / 19200u, 2, '0');
+    p = append_char(p, '%');
     *p = '\0';
-    display_draw_text(0, 20, row2);
+    display_draw_text(58, 16, line);
+
+    p = line;
+    p = append_char(p, 'P');
+    {
+        uint32_t power = g_power_x10;
+        if (power > 999u) {
+            power = 999u;
+        }
+        p = append_uint(p, power / 10u, 2, ' ');
+        p = append_char(p, '.');
+        p = append_char(p, (char)('0' + (power % 10u)));
+    }
+    p = append_char(p, 'W');
+    *p = '\0';
+    display_draw_text(58, 24, line);
 }
 
 static void trace_reset(void);
@@ -415,6 +491,7 @@ static void clear_heater_output(void)
     g_duty_acc_q4 = 0u;
     g_dbg_duty_target = 0u;
     g_dbg_duty_q4 = 0u;
+    power_average_reset();
 }
 
 static void stop_heating(void)
@@ -748,6 +825,7 @@ int main(void)
                     g_duty_cap_active = duty_cap;
                     g_duty_target_q4 = target_q4;
                     apply_dither_slice();
+                    power_average_push(target_q4, g_sensors.vbus_mv, g_sensors.tip_c);
                     next_dither = board_uptime_ms() + DITHER_PERIOD_MS;
                 }
             } else {
@@ -756,6 +834,7 @@ int main(void)
                 g_duty_acc_q4 = 0u;
                 g_dbg_duty_target = 0u;
                 g_dbg_duty_q4 = 0u;
+                power_average_reset();
                 cap = duty_cap_from_resistor(g_sensors.vbus_mv);
                 g_dbg_duty_cap = cap;
                 g_dbg_max_out = max_power_output(g_sensors.vbus_mv, cap);
