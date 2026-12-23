@@ -8,8 +8,9 @@
 
 - TIM1_CH2N（PB0 AF2）20 kHz PWM（`PSC=0, ARR=1199`，`CCR2=1200-duty`），
   `BDTR.MOE` 默认关闭；PB0 空闲状态为低
-- 测温消隐：采样前清 `MOE`，等待 5 ms（`HEATER_BLANKING_US`），丢弃第一次 PA3 转换后
-  再平均 8 次；20V 下实测 20ms 过长，恢复测试后降到 5ms，仍保留足够恢复余量
+- 测温消隐：采样前清 `MOE`，按 VBUS 线性映射等待时间（5V 对应 2ms、20V 对应 20ms，
+  公式 `blanking_us = 2000 + (VBUS_mV - 5000) × 6 / 5`，范围钳位 2..20ms），
+  丢弃第一次 PA3 转换后再平均 8 次；9–15V 为线性插值，尚未单独实测
 - 闭环 PID（`Src/control.c`）：100 ms 控制周期，整数 PID，输出按 5V 满功率归一化
   （`1000` = 5V 满占空比等效功率）；默认设定 200°C，范围 50..300°C：
   - 输出按 VBUS² 折算为实际 PWM 占空比，保持不同输入电压下环路增益/功率一致
@@ -175,6 +176,7 @@ A0000 T23 M23
   v2 加入 PID 闭环与 20V 电阻限幅后：debug RAM 1904 B / Flash 11680 B；release RAM 1904 B / Flash 10612 B。
   v3 加入抖动与遥测后：debug RAM 2432 B / Flash 12084 B；release RAM 2432 B / Flash 10956 B。
   v3.1 延长 20V 消隐并丢弃首次 PA3 转换后：debug RAM 2432 B / Flash 12108 B；release RAM 2432 B / Flash 11004 B。
+  v3.2 改为 VBUS 线性消隐后：debug RAM 2432 B / Flash 12184 B；release RAM 2432 B / Flash 11056 B。
 - 确认 PB0 输出低，RCC_ICSCR=0x015892fc（24 MHz trim 正确）。
 - OLED 对应显示应为：
   `C210 BRINGUP V0` / `V4.86 L0M0R0U1` / `A4077 TOPN M23`。

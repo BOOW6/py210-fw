@@ -109,6 +109,19 @@ static int can_heat(void)
            (g_sensors.vbus_mv >= VBUS_MIN_HEAT_MV);
 }
 
+/* Linear interpolation: 2ms at 5V, 20ms at 20V. */
+static uint32_t blanking_us_from_vbus(uint16_t vbus_mv)
+{
+    if (vbus_mv <= HEATER_BLANKING_MIN_MV) {
+        return HEATER_BLANKING_MIN_US;
+    }
+    if (vbus_mv >= HEATER_BLANKING_MAX_MV) {
+        return HEATER_BLANKING_MAX_US;
+    }
+    return HEATER_BLANKING_MIN_US +
+           (((uint32_t)(vbus_mv - HEATER_BLANKING_MIN_MV) * 6u) / 5u);
+}
+
 /* Gate divider on-state power per 470R:
    P = (VBUS*235/335)^2 / 470. Average power scales with duty, so limit
    duty to keep each 470R within 125mW * (65C/85C) ~= 95.6mW average. */
@@ -397,7 +410,7 @@ int main(void)
             next_control = now + CONTROL_PERIOD_MS;
 
             heater_suspend_for_sample();
-            board_delay_us(HEATER_BLANKING_US);
+            board_delay_us(blanking_us_from_vbus(g_sensors.vbus_mv));
             poll_start = board_uptime_ms();
             sensors_poll(&g_sensors);
             g_dbg_poll_ms = (uint16_t)(board_uptime_ms() - poll_start);
