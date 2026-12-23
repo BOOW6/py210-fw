@@ -46,6 +46,7 @@ set(APP_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/display.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/u8g2_font_6x10_tr.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/input.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Src/heater.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/sensors.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/py32f0xx_it.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/main.c")
@@ -53,7 +54,8 @@ set(APP_SOURCES
 set(PY32_LL_SOURCES
     "${PY32_FW_ROOT}/Drivers/PY32F0xx_HAL_Driver/Src/py32f0xx_ll_utils.c"
     "${PY32_FW_ROOT}/Drivers/PY32F0xx_HAL_Driver/Src/py32f0xx_ll_gpio.c"
-    "${PY32_FW_ROOT}/Drivers/PY32F0xx_HAL_Driver/Src/py32f0xx_ll_adc.c")
+    "${PY32_FW_ROOT}/Drivers/PY32F0xx_HAL_Driver/Src/py32f0xx_ll_adc.c"
+    "${PY32_FW_ROOT}/Drivers/PY32F0xx_HAL_Driver/Src/py32f0xx_ll_tim.c")
 
 set(U8G2_SOURCES
     "${U8G2_ROOT}/csrc/u8g2_setup.c"

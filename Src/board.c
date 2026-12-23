@@ -100,3 +100,24 @@ void board_delay_ms(uint32_t ms)
         __WFI();
     }
 }
+
+void board_delay_us(uint32_t us)
+{
+    while (us > 0u) {
+        uint32_t chunk = (us > 500u) ? 500u : us;
+        uint32_t ticks = chunk * (BOARD_HCLK_HZ / 1000000u);
+        uint32_t start = SysTick->VAL;
+        uint32_t elapsed;
+
+        do {
+            uint32_t now = SysTick->VAL;
+            if (now <= start) {
+                elapsed = start - now;
+            } else {
+                elapsed = start + (SysTick->LOAD + 1u) - now;
+            }
+        } while (elapsed < ticks);
+
+        us -= chunk;
+    }
+}
