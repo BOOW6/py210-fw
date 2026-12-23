@@ -415,6 +415,7 @@ int main(void)
     uint32_t next_dither;
 
     board_init();
+    board_watchdog_init();
     input_init();
     sensors_init();
     heater_init();
@@ -440,6 +441,7 @@ int main(void)
 
     for (;;) {
         __WFI();
+        board_watchdog_feed();
         input_poll(&g_input);
         now = board_uptime_ms();
         handle_keys(now);

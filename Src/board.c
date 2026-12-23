@@ -4,6 +4,7 @@
 #include "py32f0xx_ll_bus.h"
 #include "py32f0xx_ll_cortex.h"
 #include "py32f0xx_ll_gpio.h"
+#include "py32f0xx_ll_iwdg.h"
 #include "py32f0xx_ll_rcc.h"
 #include "py32f0xx_ll_utils.h"
 
@@ -81,6 +82,25 @@ void board_init(void)
     delay_loop(200u);
 
     gpio_init_safe();
+}
+
+void board_watchdog_init(void)
+{
+    LL_RCC_LSI_Enable();
+    while (LL_RCC_LSI_IsReady() == 0u) {
+    }
+    LL_IWDG_Enable(IWDG);
+    LL_IWDG_EnableWriteAccess(IWDG);
+    LL_IWDG_SetPrescaler(IWDG, LL_IWDG_PRESCALER_32);
+    LL_IWDG_SetReloadCounter(IWDG, 1024u);
+    while (LL_IWDG_IsReady(IWDG) == 0u) {
+    }
+    LL_IWDG_ReloadCounter(IWDG);
+}
+
+void board_watchdog_feed(void)
+{
+    LL_IWDG_ReloadCounter(IWDG);
 }
 
 void board_tick_inc(void)

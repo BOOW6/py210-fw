@@ -161,6 +161,7 @@ A0000 T23 M23
   `heater_init()` 配置期间保持 PB0 低，初始化后 `MOE=0`。
 - `HardFault_Handler`/`NMI_Handler` 会立即清 TIM1 `MOE`、把 PB0 强制为推挽输出低，
   防止异常时 PWM 继续输出。
+- 启用独立看门狗 IWDG（LSI/32/1024，约 1s）：主循环持续喂狗，程序卡死时复位回到默认关断状态。
 - 测温前必须 `heater_suspend_for_sample()` 并等待 `HEATER_BLANKING_US`（150 µs），
   避免 PWM 开关耦合使 PA3 饱和。
 
@@ -182,6 +183,7 @@ A0000 T23 M23
   v3.1 延长 20V 消隐并丢弃首次 PA3 转换后：debug RAM 2432 B / Flash 12108 B；release RAM 2432 B / Flash 11004 B。
   v3.2 改为 VBUS 线性消隐后：debug RAM 2432 B / Flash 12184 B；release RAM 2432 B / Flash 11056 B。
   v4 加入 HardFault 强制关断与 60s 无活动休眠后：debug RAM 2440 B / Flash 12492 B；release RAM 2440 B / Flash 11364 B。
+  v4.1 加入 IWDG 后：debug RAM 2440 B / Flash 12608 B；release RAM 2440 B / Flash 11460 B。
 - 确认 PB0 输出低，RCC_ICSCR=0x015892fc（24 MHz trim 正确）。
 - OLED 对应显示应为：
   `C210 BRINGUP V0` / `V4.86 L0M0R0U1` / `A4077 TOPN M23`。
