@@ -8,8 +8,8 @@
 
 - TIM1_CH2N（PB0 AF2）20 kHz PWM（`PSC=0, ARR=1199`，`CCR2=1200-duty`），
   `BDTR.MOE` 默认关闭；PB0 空闲状态为低
-- 测温消隐：采样前清 `MOE`，等待 150 µs（`HEATER_BLANKING_US`）后再读 ADC，
-  采样完成后按闭环输出恢复 PWM
+- 测温消隐：采样前清 `MOE`，等待 2 ms（`HEATER_BLANKING_US`），丢弃第一次 PA3 转换后
+  再平均 8 次，避免 20V PWM 脉冲导致 8551S 深度饱和后的恢复尾污染读数
 - 闭环 PID（`Src/control.c`）：100 ms 控制周期，整数 PID，输出按 5V 满功率归一化
   （`1000` = 5V 满占空比等效功率）；默认设定 200°C，范围 50..300°C：
   - 输出按 VBUS² 折算为实际 PWM 占空比，保持不同输入电压下环路增益/功率一致
@@ -174,6 +174,7 @@ A0000 T23 M23
   v1 加入 TIM1 加热与消隐后：debug RAM 1848 B / Flash 10892 B；release RAM 1848 B / Flash 9908 B。
   v2 加入 PID 闭环与 20V 电阻限幅后：debug RAM 1904 B / Flash 11680 B；release RAM 1904 B / Flash 10612 B。
   v3 加入抖动与遥测后：debug RAM 2432 B / Flash 12084 B；release RAM 2432 B / Flash 10956 B。
+  v3.1 延长 20V 消隐并丢弃首次 PA3 转换后：debug RAM 2432 B / Flash 12108 B；release RAM 2432 B / Flash 11004 B。
 - 确认 PB0 输出低，RCC_ICSCR=0x015892fc（24 MHz trim 正确）。
 - OLED 对应显示应为：
   `C210 BRINGUP V0` / `V4.86 L0M0R0U1` / `A4077 TOPN M23`。

@@ -120,6 +120,7 @@ void sensors_init(void)
 void sensors_poll(sensors_state_t *state)
 {
     uint16_t pa3 = 0u;
+    uint16_t pa3_discard = 0u;
     uint16_t pa4 = 0u;
     uint16_t ch11 = 0u;
     int ok = 1;
@@ -128,6 +129,12 @@ void sensors_poll(sensors_state_t *state)
     int32_t tip_c;
     int32_t tip_x10;
 
+    /* After 20V PWM pulses, the 8551S recovery tail can corrupt the first
+       PA3 conversion even after blanking; discard it before averaging. */
+    if (adc_convert(LL_ADC_CHANNEL_3, &pa3_discard, g_first_conversion) == 0) {
+        ok = 0;
+    }
+    g_first_conversion = 0u;
     ok &= read_average(LL_ADC_CHANNEL_3, 8u, 3u, &pa3);
     ok &= read_average(LL_ADC_CHANNEL_4, 4u, 2u, &pa4);
     ok &= read_average(LL_ADC_CHANNEL_TEMPSENSOR, 4u, 2u, &ch11);
