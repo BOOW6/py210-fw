@@ -347,6 +347,16 @@ void display_set_orientation(uint8_t left_hand)
         (g_left_hand != 0u) ? &u8g2_cb_mirror_vertical : &u8g2_cb_mirror);
 }
 
+void display_set_contrast(uint8_t level)
+{
+    u8x8_t *u8x8 = u8g2_GetU8x8(&g_u8g2);
+
+    u8x8_cad_StartTransfer(u8x8);
+    u8x8_cad_SendCmd(u8x8, 0x81u);
+    u8x8_cad_SendArg(u8x8, level);
+    u8x8_cad_EndTransfer(u8x8);
+}
+
 void display_clear(void)
 {
     u8g2_ClearBuffer(&g_u8g2);

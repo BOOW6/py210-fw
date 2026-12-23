@@ -9,7 +9,8 @@
 
 #define SETTINGS_FLASH_ADDR 0x08007F80u
 #define SETTINGS_MAGIC      0x43323130u /* "C210" */
-#define SETTINGS_VERSION    2u
+#define SETTINGS_VERSION    3u
+#define SETTINGS_VERSION_V2 2u
 #define SETTINGS_VERSION_V1 1u
 
 typedef struct {
@@ -20,15 +21,17 @@ typedef struct {
     int16_t temp_gain_permille;
     uint16_t sleep_timeout_s;
     uint8_t display_flip;
-    uint8_t power_limit_pct;
-    uint32_t reserved[27];
+    uint8_t power_limit_w;
+    int16_t standby_temp_c;
+    uint16_t reserved0;
+    uint32_t reserved[26];
     uint16_t crc16;
     uint16_t pad;
 } settings_record_t;
 
 _Static_assert(sizeof(settings_record_t) == 128u, "settings record must fill one flash page");
 _Static_assert(offsetof(settings_record_t, crc16) == 124u,
-               "crc16 offset must match v1 layout");
+               "crc16 offset must match legacy layouts");
 
 static settings_record_t g_record __attribute__((aligned(4)));
 
@@ -61,7 +64,7 @@ static int base_values_valid(const settings_values_t *v)
            (v->temp_gain_permille <= SETTINGS_MAX_GAIN_PERMILLE);
 }
 
-static int values_valid(const settings_values_t *v)
+static int v2_values_valid(const settings_values_t *v)
 {
     if (base_values_valid(v) == 0) {
         return 0;
@@ -73,8 +76,20 @@ static int values_valid(const settings_values_t *v)
     if (v->display_flip > 1u) {
         return 0;
     }
-    if ((v->power_limit_pct < SETTINGS_MIN_POWER_LIMIT_PCT) ||
-        (v->power_limit_pct > SETTINGS_MAX_POWER_LIMIT_PCT)) {
+    return 1;
+}
+
+static int values_valid(const settings_values_t *v)
+{
+    if (v2_values_valid(v) == 0) {
+        return 0;
+    }
+    if ((v->power_limit_w < SETTINGS_MIN_POWER_LIMIT_W) ||
+        (v->power_limit_w > SETTINGS_MAX_POWER_LIMIT_W)) {
+        return 0;
+    }
+    if ((v->standby_temp_c < SETTINGS_MIN_STANDBY_TEMP_C) ||
+        (v->standby_temp_c > SETTINGS_MAX_STANDBY_TEMP_C)) {
         return 0;
     }
     return 1;
@@ -87,7 +102,8 @@ void settings_defaults(settings_values_t *out)
     out->temp_gain_permille = SETTINGS_DEFAULT_GAIN_PERMILLE;
     out->sleep_timeout_s = SETTINGS_DEFAULT_SLEEP_TIMEOUT_S;
     out->display_flip = SETTINGS_DEFAULT_DISPLAY_FLIP;
-    out->power_limit_pct = SETTINGS_DEFAULT_POWER_LIMIT_PCT;
+    out->power_limit_w = SETTINGS_DEFAULT_POWER_LIMIT_W;
+    out->standby_temp_c = SETTINGS_DEFAULT_STANDBY_TEMP_C;
 }
 
 static void fill_record(const settings_values_t *in)
@@ -102,8 +118,9 @@ static void fill_record(const settings_values_t *in)
     g_record.temp_gain_permille = in->temp_gain_permille;
     g_record.sleep_timeout_s = in->sleep_timeout_s;
     g_record.display_flip = in->display_flip;
-    g_record.power_limit_pct = in->power_limit_pct;
-    for (i = 0u; i < 27u; i++) {
+    g_record.power_limit_w = in->power_limit_w;
+    g_record.standby_temp_c = in->standby_temp_c;
+    for (i = 0u; i < 26u; i++) {
         g_record.reserved[i] = 0u;
     }
     g_record.crc16 = crc16_ccitt((const uint8_t *)&g_record,
@@ -135,21 +152,32 @@ void settings_load(settings_values_t *out)
     if (flash->version == SETTINGS_VERSION) {
         tmp.sleep_timeout_s = flash->sleep_timeout_s;
         tmp.display_flip = flash->display_flip;
-        tmp.power_limit_pct = flash->power_limit_pct;
+        tmp.power_limit_w = flash->power_limit_w;
+        tmp.standby_temp_c = flash->standby_temp_c;
         if (values_valid(&tmp) == 0) {
             settings_defaults(out);
             return;
         }
+    } else if (flash->version == SETTINGS_VERSION_V2) {
+        /* v2 had power_limit_pct in the power byte; drop it and use defaults
+           for the new watt limit and standby temperature. */
+        tmp.sleep_timeout_s = flash->sleep_timeout_s;
+        tmp.display_flip = flash->display_flip;
+        if (v2_values_valid(&tmp) == 0) {
+            settings_defaults(out);
+            return;
+        }
+        tmp.power_limit_w = SETTINGS_DEFAULT_POWER_LIMIT_W;
+        tmp.standby_temp_c = SETTINGS_DEFAULT_STANDBY_TEMP_C;
     } else if (flash->version == SETTINGS_VERSION_V1) {
-        /* v1 records left the new fields' bytes zero: keep the old three
-           values and use defaults for the fields added in v2. */
         if (base_values_valid(&tmp) == 0) {
             settings_defaults(out);
             return;
         }
         tmp.sleep_timeout_s = SETTINGS_DEFAULT_SLEEP_TIMEOUT_S;
         tmp.display_flip = SETTINGS_DEFAULT_DISPLAY_FLIP;
-        tmp.power_limit_pct = SETTINGS_DEFAULT_POWER_LIMIT_PCT;
+        tmp.power_limit_w = SETTINGS_DEFAULT_POWER_LIMIT_W;
+        tmp.standby_temp_c = SETTINGS_DEFAULT_STANDBY_TEMP_C;
     } else {
         settings_defaults(out);
         return;

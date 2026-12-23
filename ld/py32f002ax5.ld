@@ -191,6 +191,9 @@ SECTIONS
   }
 
   .ARM.attributes 0 : { *(.ARM.attributes) }
+
+  /* Two flash pages before the settings page are reserved for statistics. */
+  ASSERT(_sidata + SIZEOF(.data) <= 0x08007E80, "image overlaps stats flash pages")
 }
 
 

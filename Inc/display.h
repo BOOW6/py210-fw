@@ -16,6 +16,7 @@ int display_flush(void);
 uint8_t display_is_ok(void);
 u8g2_t *display_get_u8g2(void);
 void display_set_orientation(uint8_t left_hand);
+void display_set_contrast(uint8_t level);
 
 #ifdef __cplusplus
 }

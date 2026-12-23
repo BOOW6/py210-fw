@@ -23,26 +23,36 @@
     `95.6/418.8 ≈ 22.8%`（273/1200，单颗平均约 95.3mW；100Ω 约 81mW）。
     5V 下电阻功耗仅约 26mW/颗，允许 100% 占空比；该上限随实测 VBUS 动态计算。
   - 中键短按：开/关闭环加热（休眠时短按唤醒）
-  - 右键：设定温度 +10°C
-  - 左键：设定温度 -10°C
+  - 右键：设定温度 +5°C；左键：-5°C；长按左右键 500ms 后每 120ms 连调
+  - 左右键同时按住（≥300ms）：切换 Boost（目标 = min(设定+50°C, 400°C)，30s 后自动恢复；入菜单/休眠/关断取消）
   - 设定值修改后静置 2 s 自动写入 Flash 配置页（最后 1 页 0x08007F80，128B，CRC16），上电自动恢复；
-    记录版本 v2（magic `0x43323130`）：setpoint/offset/gain/sleep_timeout_s/display_flip/power_limit_pct；
-    字段布局与 v1 前 12 字节一致，v1 记录通过 CRC 校验后迁移（新字段取默认值）
-  - 中键长按约 1 s：停止加热并进入列表式设置界面（每页 3 行，自动换页；选中行首 `>`）：
+    记录版本 v3（magic `0x43323130`）：setpoint/offset/gain/sleep_timeout_s/display_flip/power_limit_w/standby_temp_c；
+    v1/v2 记录通过 CRC 校验后迁移（v2 的 power_limit_pct 丢弃，新字段取默认：60W/150°C）
+  - 中键长按约 1 s：停止加热并进入列表式设置界面（每页 3 行，自动换页；选中行首 `>`；60s 无按键自动放弃退出）：
     - 短按中键：切到下一项；长按中键：应用并退出
-    - 列表：`CAL OFS` / `CAL GAIN` / `SLEEP` / `ROT` / `PWR` / `RESET` / `APPLY`
-    - 左右键调整当前项：OFFSET ±1°C（±50）、GAIN ±1%（80–120%）、SLEEP 30/60/120/300s 循环、ROT 左=RIGHT/右=LEFT、PWR ±10%（50–100%）、RESET 左=NO/右=YES、APPLY 左=NO/右=YES（默认 YES）
+    - 列表：`CAL OFS` / `CAL GAIN` / `SLEEP` / `STBY` / `ROT` / `PWR` / `RESET` / `APPLY`
+    - 左右键调整当前项：OFFSET ±1°C（±50）、GAIN ±1%（80–120%）、SLEEP 30/60/120/300s 循环、STBY 100/150/200°C 循环、ROT 左=RIGHT/右=LEFT、PWR ±5W（5–60W，默认60W）、RESET 左=NO/右=YES、APPLY 左=NO/右=YES（默认 YES）
     - 行格式：`>CAL OFS   +00C`（标记1 + 名称宽8 + 空格 + 值右对齐宽6）
     - 编辑在 `g_edit` 工作副本上进行：ROT/OFS/GAIN 等均不即时生效，仅在应用时调用 `apply_settings()` 并保存
     - `RESET=YES` 短按中键：直接恢复默认、应用并保存退出；`APPLY=YES` 短按中键：应用并保存退出；`APPLY=NO` 短按中键：放弃并退出；长按中键任意位置=应用并退出
     - 公式为 `T = M + offset + LUT(PA3_raw) × (gain/1000)`；LUT 为 10 点表（PA3 0..4095，步长 455，线性插值），
       初始斜率 0.384°C/count（3.3V/4096÷221÷9.5µV/°C），后续标定只替换 `sensors.c` 的 `k_tip_lut_x10` 表
-  - 未插头（PA3 开路饱和）、传感器失败或 VBUS < 3.5 V 时拒绝开启；
-    加热中检测到异常、温度 >= 430°C 立即关断
-  - 无按键且 U10 无振动达到休眠时间（默认 60 s，可在菜单设置）后进入休眠 `SLP`，关断加热；检测到 U10 振动或按键后自动恢复加热
-  - 连续加热 10 分钟强制关断（OFF），需重新按键开启
-- OLED 首屏（大字 3x）：左侧 54px 为 3x 放大温度（`OPN`/负数/0–999），右侧 x=58 四行：
-  `ON 200`/`OFF400`/`SLP400`、`V4.86`、`D01%`（2s 平均占空比）、`P 8.9W`（预估近期平均功率，0.1W）
+  - 安全与保护：
+    - 未插头（PA3 开路饱和）、传感器失败、VBUS < 3.5V 或 > 22V 时拒绝/停止加热；温度 >= 430°C 立即关断；
+    - 合理性监测：单周期温度跳变 >30°C 或读数越界(-50..600°C) → `SEN`；强输出持续 10s 且温升 <5°C → `NOH`；
+      关断后 5s 内温升 >=10°C → `STK`（锁存并禁止加热，按键/进菜单清除）
+    - 大字区故障码（3 字母）：持续条件 `SEN/OPN/OVP/LOV` 优先，跳闸 `HOT/TIM/NOH/STK` 锁存显示 5s 或到下次按键
+    - 休眠/待机：加热中无按键/U10 活动达到 `sleep_timeout_s` → 待机 `SBY`（目标 min(设定, `standby_temp_c`)）；
+      待机持续 5min 无活动 → `SLP` 关断加热；任意键/U10 振动唤醒回 ON 设定值
+    - 连续加热 10 分钟强制关断（OFF，`TIM`），需重新按键开启
+    - 非菜单状态 30s 无按键/U10 → OLED 对比度 0x48→0x10 调暗，任意键/U10/入菜单恢复 0x48
+  - 功率限幅：`PWR` 为瓦特上限 5–60W（步进5W，默认60W），取“470Ω 热预算占空比上限”与
+    “P = VBUS²/R_total(T)×duty ≤ 限值”的较小值
+  - 统计持久化（`Src/stats.c`）：Flash 页 0x08007E80/0x08007F00 乒乓写入（128B，magic `0x43323153`，seq+CRC16）；
+    记录累计加热秒（u32 饱和）、8 类故障计数（u16 饱和）、启动次数（u32）、IWDG 复位次数；
+    事件触发及加热中每 5 分钟写入；上电加载到 `g_stat_*`（SWD 可读）；设置页与统计页互不影响
+- OLED 首屏（大字 3x）：左侧 54px 为 3x 放大温度（故障时显示 3 字母故障码，`OPN`/负数/0–999），右侧 x=58 四行：
+  `ON 200`/`BST400`/`SBY150`/`SLP400`/`OFF400`、`V4.86`、`D01%`（2s 平均占空比）、`P 8.9W`（预估近期平均功率，0.1W）
   - 功率模型：`R_total(T) = 2.8Ω × (1 + 0.0006/°C × (T_tip − 25°C))`，`P = VBUS²/R_total(T) × avg_duty`；
     宏 `R_COLD_TOTAL_MILLIOHM=2800`、`R_HOT_ALPHA_MILLI_PER_C=600`（`main.c`），待外部电流表实测后收口
   - 设置菜单：列表式 3 行/页自动分页，`>CAL OFS   +00C` 格式，菜单项顺序/操作见上
@@ -150,7 +160,8 @@ cmake --build --preset release
 - `g_dbg_pid_out`（按 5V 满功率归一化，1000=5V 100%等效）、`g_dbg_pid_i`、`g_dbg_poll_ms`
 - `g_dbg_duty_cap`（当前 VBUS 下电阻限定的占空比计数上限，1200=100%）、`g_dbg_max_out`
 - `g_dbg_temp_offset_c`、`g_dbg_temp_gain_permille`、`g_dbg_menu_mode`、`g_dbg_settings_save_ok`、`g_dbg_settings_saves`
-- `g_dbg_settings_resets`、`g_dbg_sleep_timeout_s`、`g_dbg_left_hand`、`g_dbg_power_limit_pct`
+- `g_dbg_settings_resets`、`g_dbg_sleep_timeout_s`、`g_dbg_left_hand`、`g_dbg_power_limit_w`、`g_dbg_standby_temp_c`
+- `g_dbg_standby_active`、`g_dbg_boost_active`、`g_dbg_fault_code`、`g_dbg_display_dimmed`
 - `g_dbg_avg_duty_q4`、`g_dbg_power_x10`、`g_dbg_r_total_mohm`
 - `g_dbg_duty_target`（目标平均占空比计数）、`g_dbg_duty_q4`（1/16 计数单位目标）
 - 遥测环形缓冲（仅加热时记录，每 400 ms 一条，64 条）：`g_trace_temp_x10`、`g_trace_out`、
@@ -206,6 +217,7 @@ A0000 T23 M23
   v6 加入 400°C 量程、设置菜单（SLEEP/ROT/PWR/RESET）、配置页 v2（兼容 v1 迁移）与 IWDG 调试冻结：debug RAM 2376 B / Flash 15480 B；release RAM 2368 B / Flash 13904 B。
   v7 加入新首屏（3x 大字 + 右侧 4 行）、10 点温度 LUT（0.384°C/count 初始）与 R_total(T) 功率估算：debug RAM 2432 B / Flash 16284 B；release RAM 2424 B / Flash 14704 B。
   v8 设置界面改为列表式（3 行/页自动换页、工作副本 `g_edit`、APPLY YES/NO、RESET 直接恢复）：debug RAM 2440 B / Flash 16360 B；release RAM 2440 B / Flash 14824 B。
+  v9 加入故障码与安全监测、待机/菜单超时、OLED 调暗、5°C 步进+连调、Boost、瓦特限幅(配置 v3)、统计持久化(`stats.c`)：debug RAM 2696 B / Flash 20044 B；release RAM 2696 B / Flash 18060 B。
 - 确认 PB0 输出低，RCC_ICSCR=0x015892fc（24 MHz trim 正确）。
 - OLED 对应显示应为：
   `C210 BRINGUP V0` / `V4.86 L0M0R0U1` / `A4077 TOPN M23`。
