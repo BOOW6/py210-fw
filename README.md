@@ -13,6 +13,9 @@
 - 闭环 PID（`Src/control.c`）：100 ms 控制周期，整数 PID，输出按 5V 满功率归一化
   （`1000` = 5V 满占空比等效功率）；默认设定 200°C，范围 50..300°C：
   - 输出按 VBUS² 折算为实际 PWM 占空比，保持不同输入电压下环路增益/功率一致
+  - 积分项在误差 ±12°C 内启用并限制在最大输出的 25%，避免 5V 末段爬升过慢和大幅过冲
+  - 占空比目标以 1/16 PWM 计数分辨率保存，每 10 ms 做一次占空比抖动（dither），
+    解决 20V 下 1 个 PWM 计数 ≈ 0.09 W 的功率分辨率过粗问题
   - 20V 功率上限由栅极 470Ω 电阻功耗决定：单颗 0805 125mW，按 70→155°C 降额取
     允许温升 65°C 得到允许平均功耗 `125mW × 65/85 ≈ 95.6mW`；20V 下 Q1 导通时
     单颗 470Ω 瞬时功耗 `(20×235/335)²/470 ≈ 418.8mW`，故最大占空比
@@ -129,6 +132,9 @@ cmake --build --preset release
 - `g_dbg_heat_trips`、`g_dbg_setpoint_c`、`g_dbg_tip_c`、`g_dbg_tip_c_x10`
 - `g_dbg_pid_out`（按 5V 满功率归一化，1000=5V 100%等效）、`g_dbg_pid_i`、`g_dbg_poll_ms`
 - `g_dbg_duty_cap`（当前 VBUS 下电阻限定的占空比计数上限，1200=100%）、`g_dbg_max_out`
+- `g_dbg_duty_target`（目标平均占空比计数）、`g_dbg_duty_q4`（1/16 计数单位目标）
+- 遥测环形缓冲（仅加热时记录，每 400 ms 一条，64 条）：`g_trace_temp_x10`、`g_trace_out`、
+  `g_trace_duty`、`g_trace_i`，以及 `g_trace_idx`、`g_trace_count`
 
 ## v0 显示格式（历史）
 
@@ -166,7 +172,8 @@ A0000 T23 M23
   - `g_dbg_u10_level = 1`（U10 常闭高电平）
 - 构建尺寸（v0 u8g2）：debug RAM 1824 B / Flash 9220 B；release RAM 1824 B / Flash 8460 B。
   v1 加入 TIM1 加热与消隐后：debug RAM 1848 B / Flash 10892 B；release RAM 1848 B / Flash 9908 B。
-  v2 加入 PID 闭环后：debug RAM 1904 B / Flash 11680 B；release RAM 1904 B / Flash 10612 B。
+  v2 加入 PID 闭环与 20V 电阻限幅后：debug RAM 1904 B / Flash 11680 B；release RAM 1904 B / Flash 10612 B。
+  v3 加入抖动与遥测后：debug RAM 2432 B / Flash 12084 B；release RAM 2432 B / Flash 10956 B。
 - 确认 PB0 输出低，RCC_ICSCR=0x015892fc（24 MHz trim 正确）。
 - OLED 对应显示应为：
   `C210 BRINGUP V0` / `V4.86 L0M0R0U1` / `A4077 TOPN M23`。

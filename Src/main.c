@@ -17,6 +17,8 @@
 #define TEMP_TRIP_C        350
 #define VBUS_MIN_HEAT_MV   3500u
 #define KEY_LOCKOUT_MS     50u
+#define DITHER_PERIOD_MS   10u
+#define TRACE_LEN          64u
 #define VBUS_REF_MV        5000u
 #define RES_TOP_OHM        235u   /* two 470R in parallel */
 #define RES_BOT_OHM        100u
@@ -45,6 +47,14 @@ volatile int32_t g_dbg_pid_i;
 volatile uint16_t g_dbg_poll_ms;
 volatile uint16_t g_dbg_duty_cap;
 volatile uint16_t g_dbg_max_out;
+volatile uint16_t g_dbg_duty_target;
+volatile uint16_t g_dbg_duty_q4;
+volatile uint8_t g_trace_idx;
+volatile uint8_t g_trace_count;
+volatile int16_t g_trace_temp_x10[TRACE_LEN];
+volatile uint16_t g_trace_out[TRACE_LEN];
+volatile uint16_t g_trace_duty[TRACE_LEN];
+volatile int16_t g_trace_i[TRACE_LEN];
 
 static input_state_t g_input;
 static sensors_state_t g_sensors;
@@ -56,6 +66,10 @@ static uint32_t g_last_key_ms;
 static uint8_t g_prev_left;
 static uint8_t g_prev_mid;
 static uint8_t g_prev_right;
+static uint32_t g_duty_target_q4;
+static uint32_t g_duty_acc_q4;
+static uint16_t g_duty_cap_active;
+static uint8_t g_trace_decim;
 
 static char *append_char(char *p, char c)
 {
@@ -140,11 +154,13 @@ static uint16_t max_power_output(uint16_t vbus_mv, uint16_t duty_cap)
     return (uint16_t)out;
 }
 
-static uint16_t duty_from_power_output(uint16_t out, uint16_t vbus_mv,
-                                       uint16_t duty_cap)
+/* Return target duty in 1/16 PWM-count units for fine resolution at 20V. */
+static uint16_t duty_q4_from_power_output(uint16_t out, uint16_t vbus_mv,
+                                          uint16_t duty_cap)
 {
     uint32_t vd = ((uint32_t)vbus_mv + 50u) / 100u;
-    uint32_t max_duty = ((uint32_t)out * HEATER_PWM_PERIOD + 500u) / 1000u;
+    uint32_t max_q4 = ((uint32_t)out * HEATER_PWM_PERIOD * 16u + 500u) / 1000u;
+    uint32_t cap_q4 = (uint32_t)duty_cap * 16u;
     uint32_t scaled;
 
     if (vd < 50u) {
@@ -152,17 +168,33 @@ static uint16_t duty_from_power_output(uint16_t out, uint16_t vbus_mv,
     } else if (vd > 300u) {
         vd = 300u;
     }
-    scaled = ((uint32_t)out * 3000u + (vd * vd) / 2u) / (vd * vd);
-    if (scaled > max_duty) {
-        scaled = max_duty;
+    scaled = ((uint32_t)out * 48000u + (vd * vd) / 2u) / (vd * vd);
+    if (scaled > max_q4) {
+        scaled = max_q4;
     }
-    if (scaled > duty_cap) {
-        scaled = duty_cap;
+    if (scaled > cap_q4) {
+        scaled = cap_q4;
     }
-    if (scaled > HEATER_PWM_PERIOD) {
-        scaled = HEATER_PWM_PERIOD;
+    if (scaled > HEATER_PWM_PERIOD * 16u) {
+        scaled = HEATER_PWM_PERIOD * 16u;
     }
     return (uint16_t)scaled;
+}
+
+static void apply_dither_slice(void)
+{
+    uint32_t acc = g_duty_acc_q4 + g_duty_target_q4;
+    uint32_t duty = acc >> 4;
+
+    g_duty_acc_q4 = acc & 0x0Fu;
+    if (duty > g_duty_cap_active) {
+        duty = g_duty_cap_active;
+        g_duty_acc_q4 = 0;
+    }
+    if (duty > HEATER_PWM_PERIOD) {
+        duty = HEATER_PWM_PERIOD;
+    }
+    heater_set_duty((uint16_t)duty);
 }
 
 static void update_debug(void)
@@ -257,6 +289,17 @@ static void stop_heating(void)
     g_heat_request = 0u;
     heater_disable();
     control_reset(&g_control);
+    g_duty_target_q4 = 0u;
+    g_duty_acc_q4 = 0u;
+    g_dbg_duty_target = 0u;
+    g_dbg_duty_q4 = 0u;
+}
+
+static void trace_reset(void)
+{
+    g_trace_idx = 0u;
+    g_trace_count = 0u;
+    g_trace_decim = 0u;
 }
 
 static void handle_keys(uint32_t now)
@@ -269,6 +312,11 @@ static void handle_keys(uint32_t now)
                 g_heat_request = 1u;
                 g_heat_start_ms = now;
                 control_reset(&g_control);
+                g_duty_target_q4 = 0u;
+                g_duty_acc_q4 = 0u;
+                g_dbg_duty_target = 0u;
+                g_dbg_duty_q4 = 0u;
+                trace_reset();
                 heater_disable();
             } else {
                 g_dbg_heat_blocks++;
@@ -305,6 +353,7 @@ int main(void)
     uint32_t now;
     uint32_t next_control;
     uint32_t next_display;
+    uint32_t next_dither;
 
     board_init();
     input_init();
@@ -328,6 +377,7 @@ int main(void)
     now = board_uptime_ms();
     next_control = now + CONTROL_PERIOD_MS;
     next_display = now + DISPLAY_PERIOD_MS;
+    next_dither = now + DITHER_PERIOD_MS;
 
     for (;;) {
         __WFI();
@@ -361,21 +411,58 @@ int main(void)
                     uint16_t max_out = max_power_output(g_sensors.vbus_mv, duty_cap);
                     uint16_t out = control_step(&g_control, g_setpoint_c,
                                                 g_sensors.tip_c_x10, max_out);
-                    uint16_t duty = duty_from_power_output(out, g_sensors.vbus_mv,
-                                                           duty_cap);
+                    uint16_t target_q4 = duty_q4_from_power_output(out, g_sensors.vbus_mv,
+                                                                   duty_cap);
                     g_dbg_duty_cap = duty_cap;
                     g_dbg_max_out = max_out;
-                    heater_set_duty(duty);
+                    g_dbg_duty_target = (uint16_t)(((uint32_t)target_q4 + 8u) / 16u);
+                    g_dbg_duty_q4 = target_q4;
+                    g_duty_cap_active = duty_cap;
+                    g_duty_target_q4 = target_q4;
+                    apply_dither_slice();
+                    next_dither = board_uptime_ms() + DITHER_PERIOD_MS;
                 }
             } else {
-                g_dbg_duty_cap = duty_cap_from_resistor(g_sensors.vbus_mv);
-                g_dbg_max_out = max_power_output(g_sensors.vbus_mv, g_dbg_duty_cap);
+                uint16_t cap;
+                g_duty_target_q4 = 0u;
+                g_duty_acc_q4 = 0u;
+                g_dbg_duty_target = 0u;
+                g_dbg_duty_q4 = 0u;
+                cap = duty_cap_from_resistor(g_sensors.vbus_mv);
+                g_dbg_duty_cap = cap;
+                g_dbg_max_out = max_power_output(g_sensors.vbus_mv, cap);
                 heater_disable();
+            }
+        }
+
+        if ((int32_t)(now - next_dither) >= 0) {
+            next_dither = now + DITHER_PERIOD_MS;
+            if (g_heat_request != 0u) {
+                apply_dither_slice();
             }
         }
 
         if ((int32_t)(now - next_display) >= 0) {
             next_display = now + DISPLAY_PERIOD_MS;
+            if (g_heat_request != 0u) {
+                g_trace_decim++;
+                if (g_trace_decim >= 2u) {
+                    uint8_t idx = g_trace_idx;
+                    g_trace_decim = 0u;
+                    g_trace_temp_x10[idx] = g_sensors.tip_c_x10;
+                    g_trace_out[idx] = (uint16_t)g_control.last_out;
+                    g_trace_duty[idx] = g_dbg_duty_target;
+                    g_trace_i[idx] = (int16_t)g_control.last_i;
+                    idx++;
+                    if (idx >= TRACE_LEN) {
+                        idx = 0u;
+                    }
+                    g_trace_idx = idx;
+                    if (g_trace_count < TRACE_LEN) {
+                        g_trace_count++;
+                    }
+                }
+            }
             render_screen();
             (void)display_flush();
             update_debug();

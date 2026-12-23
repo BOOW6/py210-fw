@@ -1,9 +1,11 @@
 #include "control.h"
 
-/* Output is in 0.1% units (1000 = 100% duty); 200 = 20%. */
+/* Output is in 0.1% of 5V full power (1000 = 100% at 5V). */
 #define CONTROL_KP 25
 #define CONTROL_KI 100
 #define CONTROL_KD 50
+#define CONTROL_NEAR_E10 120
+#define CONTROL_I_DIV 4
 
 void control_reset(control_t *ctrl)
 {
@@ -43,17 +45,22 @@ uint16_t control_step(control_t *ctrl, int16_t setpoint_c,
     p = (CONTROL_KP * e10) / 10;
     d = -(CONTROL_KD * dt10) / 10;
 
-    if ((e10 > 60) || (e10 < -60)) {
+    if ((e10 > CONTROL_NEAR_E10) || (e10 < -CONTROL_NEAR_E10)) {
         ctrl->integral = 0;
         out = p + d;
     } else {
         int32_t delta = (CONTROL_KI * e10) / 1000;
-        int32_t next = ctrl->integral + delta;
+        int32_t i_limit = (int32_t)(max_out / CONTROL_I_DIV);
+        int32_t next;
 
+        if (i_limit < 1) {
+            i_limit = 1;
+        }
+        next = ctrl->integral + delta;
         if (next < 0) {
             next = 0;
-        } else if (next > (int32_t)max_out) {
-            next = (int32_t)max_out;
+        } else if (next > i_limit) {
+            next = i_limit;
         }
         if ((e10 > 0) && ((p + ctrl->integral) >= (int32_t)max_out)) {
             next = ctrl->integral;
