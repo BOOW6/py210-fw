@@ -18,8 +18,11 @@
    能置位 MOE；`HardFault_Handler`/`NMI_Handler` 必须清 MOE 并把 PB0 强制推挽低。
 2. **引脚约束**：禁止把 PB3 驱动为低（硬连 3.3 V）、禁止把 PF0/PF1 驱动为高（硬连 GND）、不动 PA13/PA14 SWD。
    PB6/PF4 共享 BOOT0/CH1115 RES#：PF4 保持高阻，PB6 推挽高释放。
-3. **20 V 功率上限不可擅改**：20 V 最大占空比约 22.8%（273/1200）是用户按 0805 470 Ω 栅极电阻热预算
-   明确指定的值，不得退回保守值或提高；调整前必须重新核算电阻功耗/温升并先向用户说明假设。
+3. **20 V 功率上限不可擅改**：当前 0805 470 Ω 热预算按单只平均 125 mW（`RES_470_ALLOW_UW`
+   in `power.c`，20 V 平均占空比约 30%，约 358/1200；100 Ω 约 106 mW）计算，并叠加测量消隐
+   补偿（有效 80 ms 窗口内瞬时约 37%，100 ms 平均仍 ≤预算）；这是用户依据 PCB+外壳实测温升
+   （未达 70°C）授权提高后的值。不得自行退回保守值或继续提高；再提高前必须重新核算
+   470 Ω/100 Ω 功耗、实测最高温升并先向用户说明假设。
    瓦特限幅 `power_limit_w` 只能取“热预算上限”与“瓦特折算上限”的较小值。
 4. **保护阈值**：未插头 `pa3_raw > 3800`（OPN）、VBUS 加热窗口 3.5–22 V、`T >= 430°C` 立即关断、
    连续加热 10 分钟强制关断；传感器失败/跳变、强输出无温升、关断后升温的检测见 `main.c`，
@@ -83,7 +86,8 @@ cmake --build --preset debug --target flash                # pyOCD 烧录（也�
   应用/保存设置事件及 `update_debug`；不再包含功率数学、菜单状态机、渲染和故障监测实现。
   - 每 100 ms 控制周期：`heater_suspend_for_sample()` → 按 VBUS 线性消隐（5 V→2 ms，20 V→20 ms）→
     `sensors_poll()` → `safety_monitor_sensors()` → PID（`control_step`）→ `safety_monitor_heating()` →
-    1/16 计数目标 → `apply_dither_slice()`；
+    1/16 计数目标 → `apply_dither_slice()`；`apply_dither_slice()` 按 `100000/(100000-blank_us)`
+    补偿消隐死区（20V ≈×1.25），D/功率估算仍按 100 ms 平均占空比；
   - 每 10 ms 占空比抖动（1/16 分辨率，解决 20 V 下 1 个 PWM 计数 ≈0.09 W 的量化问题）；
   - 每 200 ms 显示刷新（含 OLED 30 s 无操作调暗 0x48→0x10，按键/U10/入菜单恢复）；
   - 状态：`ON`（`g_heat_request`，`g_standby_active=0`）→ 无活动 `sleep_timeout_s` 后 `SBY`
@@ -104,10 +108,11 @@ cmake --build --preset debug --target flash                # pyOCD 烧录（也�
   不读业务全局；`build_view()` 仍在 main 负责填快照（状态枚举 `UI_STATE_OFF/ON/BOOST/STANDBY/SLEEP`）。
 - `Src/control.c`：整数 PID；`Kp=25, Ki=100, Kd=50` 为默认值，运行时通过 `control_set_gains()`
   从设置（菜单 PID比例/积分/微分：Kp 1–100、Ki/Kd 0–500）加载；输出按 5 V 满功率归一化（1000=100%），
+  **增益按 `max_out/1000` 缩放**（20V 下 P/I/D 相对可用功率保持一致，5V max_out≈1000 时行为不变），
   积分仅在 |误差|≤12°C 时累积并限幅 max_out/4，带抗饱和；VBUS² 折算到实际占空比。
 - `Src/power.c/h`：热预算与功率数学（已从 main 拆出）：`power_r_total_milliohm`（R(T) 模型，
-  `R_COLD_TOTAL_MILLIOHM=2800`、`R_HOT_ALPHA_MILLI_PER_C=600`）、`power_duty_cap`（470Ω 热预算与
-  `power_limit_w` 取小）、`power_max_out`、`power_duty_q4`（1/16 计数目标）、2s 环形平均
+  `R_COLD_TOTAL_MILLIOHM=2800`、`R_HOT_ALPHA_MILLI_PER_C=600`）、`power_duty_cap`（470Ω 热预算
+  `RES_470_ALLOW_UW=125000` 与 `power_limit_w` 取小）、`power_max_out`、`power_duty_q4`（1/16 计数目标）、2s 环形平均
   `power_avg_push/reset/avg_duty_q4/estimate_x10`、`power_blanking_us`（VBUS 线性消隐 2..20ms）。
 - `Src/menu.c/h`：设置列表状态机（已从 main 拆出）：`menu_enter` 复制工作副本 `g_edit`、
   `menu_adjust(dir,now)`（12 项调整/步进/范围，更新编辑副本与按键活动时间，不改生效配置）、

@@ -5,7 +5,7 @@
 #define RES_TOP_OHM        235u   /* two 470R in parallel */
 #define RES_BOT_OHM        100u
 #define RES_470_OHM        470u
-#define RES_470_ALLOW_UW   ((125000u * 65u) / 85u) /* 125mW, 65C rise */
+#define RES_470_ALLOW_UW   125000u /* 0805 rated 125mW; raised from 95.6mW per PCB+case thermal test */
 #define R_COLD_TOTAL_MILLIOHM    2800u /* R_COLD_TOTAL_OHM = 2.8 (2.5R tip + 0.3R wiring) */
 #define R_HOT_ALPHA_MILLI_PER_C  600u  /* R_HOT_ALPHA = 0.0006 /C */
 #define POWER_AVG_SAMPLES   20u        /* 20 x 100 ms = 2 s */
@@ -82,7 +82,9 @@ uint16_t power_estimate_x10(void)
 
 /* Gate divider on-state power per 470R:
    P = (VBUS*235/335)^2 / 470. Average power scales with duty, so limit
-   duty to keep each 470R within 125mW * (65C/85C) ~= 95.6mW average.
+   the duty (averaged over the 100ms control period, including measurement
+   blanking) to keep each 470R within RES_470_ALLOW_UW (125mW, full 0805
+   rating; raised from the earlier 95.6mW budget after PCB+case thermal test).
    A second cap limits P = VBUS^2/R(T) * duty <= power_limit_w. */
 uint16_t power_duty_cap(uint16_t vbus_mv, int16_t tip_c, uint8_t limit_w)
 {

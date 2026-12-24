@@ -39,6 +39,17 @@ uint16_t control_step(control_t *ctrl, int16_t setpoint_c,
     int32_t p;
     int32_t d;
     int32_t out;
+    int32_t kp_s;
+    int32_t ki_s;
+    int32_t kd_s;
+
+    /* Gains are defined for out units of "0.1% of 5V full power" (1000).
+       Scale them with the currently available output (max_out) so the loop
+       responds in fractions of available power consistently at 5V and 20V
+       (at 5V max_out ~= 1000, leaving the original tuning unchanged). */
+    kp_s = ((int32_t)g_kp * (int32_t)max_out + 500) / 1000;
+    ki_s = ((int32_t)g_ki * (int32_t)max_out + 500) / 1000;
+    kd_s = ((int32_t)g_kd * (int32_t)max_out + 500) / 1000;
 
     if (ctrl->initialized == 0u) {
         ctrl->temp_filt_x10 = temp_x10;
@@ -53,14 +64,14 @@ uint16_t control_step(control_t *ctrl, int16_t setpoint_c,
     dt10 = temp_filt - ctrl->prev_temp_x10;
     ctrl->prev_temp_x10 = temp_filt;
 
-    p = (g_kp * e10) / 10;
-    d = -(g_kd * dt10) / 10;
+    p = (kp_s * e10) / 10;
+    d = -(kd_s * dt10) / 10;
 
     if ((e10 > CONTROL_NEAR_E10) || (e10 < -CONTROL_NEAR_E10)) {
         ctrl->integral = 0;
         out = p + d;
     } else {
-        int32_t delta = (g_ki * e10) / 1000;
+        int32_t delta = (ki_s * e10) / 1000;
         int32_t i_limit = (int32_t)(max_out / CONTROL_I_DIV);
         int32_t next;
 

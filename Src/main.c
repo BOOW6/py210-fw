@@ -136,13 +136,28 @@ static void note_activity(uint32_t now)
 
 static void apply_dither_slice(void)
 {
+    uint32_t blank_us = power_blanking_us(g_sensors.vbus_mv);
+    uint32_t active_us = 100000u - blank_us;
     uint32_t acc = g_duty_acc_q4 + g_duty_target_q4;
     uint32_t duty = acc >> 4;
+    uint32_t cap_active;
 
     g_duty_acc_q4 = acc & 0x0Fu;
-    if (duty > g_duty_cap_active) {
-        duty = g_duty_cap_active;
-        g_duty_acc_q4 = 0;
+    if (active_us == 0u) {
+        active_us = 1u;
+    }
+    /* The heater is suspended during the measurement blanking window
+       (2ms at 5V .. 20ms at 20V) inside every 100ms control period. Scale
+       the active-window duty up so the 100ms average meets the target and
+       the resistor thermal budget is still respected on average. */
+    cap_active = ((uint32_t)g_duty_cap_active * 100000u) / active_us;
+    if (cap_active > HEATER_PWM_PERIOD) {
+        cap_active = HEATER_PWM_PERIOD;
+    }
+    duty = (duty * 100000u) / active_us;
+    if (duty > cap_active) {
+        duty = cap_active;
+        g_duty_acc_q4 = 0u;
     }
     if (duty > HEATER_PWM_PERIOD) {
         duty = HEATER_PWM_PERIOD;
