@@ -119,17 +119,28 @@ void ui_render(const ui_view_t *view)
 
     p = line;
     p = append_char(p, 'V');
-    p = append_uint(p, (uint32_t)view->vbus_mv / 1000u, 1, ' ');
+    /* Fixed 6-char layout: "V" + 2-char integer part (space padded) + "." + 2 decimals. */
+    p = append_uint(p, (uint32_t)view->vbus_mv / 1000u, 2, ' ');
     p = append_char(p, '.');
     p = append_uint(p, ((uint32_t)view->vbus_mv % 1000u) / 10u, 2, '0');
     *p = '\0';
     display_draw_text(58, 8, line);
 
     p = line;
-    p = append_char(p, 'D');
-    p = append_uint(p, ((uint32_t)view->avg_duty_q4 * 100u + 9600u) / 19200u, 2, '0');
-    p = append_char(p, '%');
-    *p = '\0';
+    {
+        /* Fixed 6-char layout like the P row: "D" at the left column and
+           the percent value right-aligned (x=58+36=94). */
+        uint32_t pct = ((uint32_t)view->avg_duty_q4 * 100u + 9600u) / 19200u;
+        p = append_char(p, 'D');
+        if (pct >= 100u) {
+            p = append_text(p, " 100%");
+        } else {
+            p = append_text(p, "  ");
+            p = append_uint(p, pct, 2, '0');
+            p = append_char(p, '%');
+        }
+        *p = '\0';
+    }
     display_draw_text(58, 16, line);
 
     p = line;
