@@ -124,6 +124,8 @@ static uint8_t g_boost_chord_active;
 static uint32_t g_boost_chord_ms;
 static uint8_t g_boost_chord_fired;
 static uint32_t g_stats_flush_ms;
+static int32_t g_disp_temp_x10;
+static uint8_t g_disp_temp_valid;
 
 static void note_activity(uint32_t now)
 {
@@ -205,6 +207,37 @@ static void update_debug(void)
     g_dbg_r_total_mohm = power_r_total_milliohm(g_sensors.tip_c);
 }
 
+static void update_display_temp(void)
+{
+    if ((g_sensors.ok == 0u) || (g_sensors.tip_open != 0u)) {
+        g_disp_temp_valid = 0u;
+        return;
+    }
+    if (g_disp_temp_valid == 0u) {
+        g_disp_temp_x10 = g_sensors.tip_c_x10;
+        g_disp_temp_valid = 1u;
+    } else {
+        /* Display-only EMA (alpha = 1/4 per 100 ms), same smoothing as the
+           control filter; does not affect the PID input. */
+        int32_t diff = (int32_t)g_sensors.tip_c_x10 - g_disp_temp_x10;
+        if (diff >= 0) {
+            g_disp_temp_x10 += diff >> 2;
+        } else {
+            g_disp_temp_x10 -= (-diff) >> 2;
+        }
+    }
+}
+
+static int16_t display_temp_c(void)
+{
+    int32_t t = g_disp_temp_x10;
+
+    if (t >= 0) {
+        return (int16_t)((uint32_t)(t + 5) / 10u);
+    }
+    return (int16_t)-(int32_t)(((uint32_t)(-t) + 5u) / 10u);
+}
+
 static void build_view(ui_view_t *v)
 {
     uint32_t now = board_uptime_ms();
@@ -213,7 +246,11 @@ static void build_view(ui_view_t *v)
     v->menu_index = menu_index();
     v->language = g_cfg.language;
     v->fault_code = safety_active_fault(&g_sensors, now);
-    v->tip_c = g_sensors.tip_c;
+    if (g_disp_temp_valid != 0u) {
+        v->tip_c = display_temp_c();
+    } else {
+        v->tip_c = g_sensors.tip_c;
+    }
     if (g_heat_request != 0u) {
         if (g_standby_active != 0u) {
             v->state = UI_STATE_STANDBY;
@@ -522,6 +559,7 @@ int main(void)
     g_prev_right = g_input.right;
 
     sensors_poll(&g_sensors);
+    update_display_temp();
     {
         ui_view_t view;
         build_view(&view);
@@ -626,6 +664,7 @@ int main(void)
             board_delay_us(power_blanking_us(g_sensors.vbus_mv));
             poll_start = board_uptime_ms();
             sensors_poll(&g_sensors);
+            update_display_temp();
             cnow = board_uptime_ms();
             g_dbg_poll_ms = (uint16_t)(cnow - poll_start);
 

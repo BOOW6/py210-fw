@@ -257,6 +257,8 @@ A0000 T23 M23
   v11 拆分 `Src/power.c`（功率/热预算数学与平均）与 `Src/menu.c`（设置列表状态机/格式化）出 `main.c`：debug RAM 2728 B / Flash 21544 B；release RAM 2728 B / Flash 19476 B（main.c 1364→约 1009 行）。
   v12 拆分 `Src/safety.c`（故障码/锁存/合理性监测）与 `Src/ui.c`（`ui_view_t` 快照渲染）出 `main.c`：debug RAM 2736 B / Flash 21680 B；release RAM 2736 B / Flash 19620 B（main.c 约 756 行）。
   v13 20V 功率优化：PID 增益按 `max_out/1000` 缩放（A1）、测量消隐死区占空比补偿（A2）、`RES_470_ALLOW_UW` 95.6mW→125mW：debug RAM 2736 B / Flash 21864 B；release RAM 2736 B / Flash 19796 B。
+  v14 Flash 裁剪：字库只保留实际用到的 ASCII+汉字（133→95 字形，位图 1270→1040B），并消除全部有符号除法调用（去掉 `__divsi3`）：debug RAM 2736 B / Flash 20912 B；release RAM 2736 B / Flash 18868 B。
+  v15 首屏显示温度平滑：main 增加独立于 PID/加热状态的显示 EMA（α=1/4，每 100ms，传感器无效/OPN 重置），消除 PWM 相关 ±2.5°C 原始采样抖动造成的屏幕跳动：debug RAM 2736 B / Flash 21084 B；release RAM 2736 B / Flash 19004 B。
   实机验证（20V，PCB+外壳）：室温→250°C 约 3 s，→330°C 约 5 s，小焊点回温足够快，未见明显超调/振荡。
 
 ## 中文字库与构建时子集化
@@ -266,7 +268,8 @@ A0000 T23 M23
 - 字库来源：ASCII 0x20–0x7E 解码自 `tools/fonts/u8g2_font_6x10_tr.c`（旧 `Src/u8g2_font_6x10_tr.c` 已移入 tools，不再编译）；非 ASCII 来自
   `third_party/fusion-pixel-font/fusion-pixel-10px-monospaced-zh_hans.bdf`（首次构建前由 `python tools/fetch_font.py` 从原仓库
   TakWolf/fusion-pixel-font 最新 release 下载，目录已 gitignore；也可用 CMake 变量 `FUSION_FONT_BDF` 指向其他 BDF）。
-- 输出：`build/<preset>/generated/ui_font_10px.c`（当前 133 字形 / 1270B 位图）；`display.c` 用该表渲染所有文本与 3x 大字温度，程序仅使用这一套字库。
+- 输出：`build/<preset>/generated/ui_font_10px.c`（当前 95 字形 = 57 ASCII + 38 汉字，1040B 位图）；`display.c` 用该表渲染所有文本与 3x 大字温度，程序仅使用这一套字库。
+- 子集规则：只取 `ui_strings.c` 字符串字面量中的字符 + 注释 `ui-generated-chars:` 中的动态 ASCII（见 `ui_strings.c` 头部）；新增动态字符需同步该注释。
 - 改字后只需重新编译；若引入新汉字，脚本会自动从 BDF 提取。
 - 确认 PB0 输出低，RCC_ICSCR=0x015892fc（24 MHz trim 正确）。
 - OLED 对应显示应为：

@@ -10,7 +10,7 @@
 - 显示：0.54" CH1115 96×32 OLED，PA5/PA6 软件 I2C；统一像素字库由构建脚本生成（见下）。
 - 交互：PA0 左 / PA1 中 / PA2 右三键 + PA7 振动开关 U10；中键长按进设置。
 - 加热：PB0（TIM1_CH2N，20 kHz）经 Q1 驱动 AON7401 P-MOS；ADC PA3 热电偶（8551S 增益 221）、PA4 VBUS。
-- 当前尺寸：debug RAM 2736 B / Flash 21680 B；release RAM 2736 B / Flash 19620 B。
+- 当前尺寸：debug RAM 2736 B / Flash 21084 B；release RAM 2736 B / Flash 19004 B。
 
 ## ⛔ 硬性安全约束（任何改动都不得违反）
 
@@ -69,9 +69,12 @@ cmake --build --preset debug --target flash                # pyOCD 烧录（也�
 
 - 所有 UI 字符串在 `Src/ui_strings.c`（中英文菜单名与值词，`UI_MENU_ITEM_COUNT=12`）；
   新增/修改字符串后直接重新编译，CMake 自定义命令会重跑 `tools/gen_ui_font.py`。
+  脚本只提取该文件字符串字面量里出现的字符 + 注释 `ui-generated-chars:` 中列出的动态字符
+  （数字/符号/单位/状态与故障码字母/菜单标记）；若在 `ui.c/menu.c/safety.c` 中用到了新的
+  动态 ASCII 字符，务必同步加入该注释，否则该字形不会生成（渲染时会跳过）。
 - 生成规则：ASCII `0x20–0x7E` 解码自 `tools/fonts/u8g2_font_6x10_tr.c`（覆盖 Fusion 的 ASCII）；
   非 ASCII 从 `third_party/fusion-pixel-font/fusion-pixel-10px-monospaced-zh_hans.bdf` 提取。
-  输出 `build/<preset>/generated/ui_font_10px.c`（当前 133 字形 / 1270 B 位图）。
+  输出 `build/<preset>/generated/ui_font_10px.c`（当前 95 字形 = 57 ASCII + 38 汉字，1040 B 位图）。
 - `display.c` 用生成的 `ui_font_glyphs/ui_font_bitmap` 统一渲染：`display_draw_ui_text/width`、
   `display_draw_text`、`display_draw_text_x3`（3× 大字）；不再调用 u8g2 字体绘制。
   行高 10 px；汉字墨迹 9 px（步进 10 px），ASCII 墨迹 7 px（步进 6 px）。
@@ -106,10 +109,13 @@ cmake --build --preset debug --target flash                # pyOCD 烧录（也�
 - `Src/ui.c/h`（已从 main 拆出）：`ui_view_t` 只读快照（菜单状态/故障码/温度/状态枚举/显示设定值/
   VBUS/平均占空比/功率）→ `ui_render(&view)` 纯绘制（首屏 3× 大字、右侧四行、设置列表 3 行），
   不读业务全局；`build_view()` 仍在 main 负责填快照（状态枚举 `UI_STATE_OFF/ON/BOOST/STANDBY/SLEEP`）。
+  首屏温度显示用 main 的独立显示 EMA（α=1/4，`g_disp_temp_x10`，每 100ms 更新，传感器无效/OPN 时重置，
+  不影响 PID）；`g_dbg_tip_c` 仍为原始瞬时值。
 - `Src/control.c`：整数 PID；`Kp=25, Ki=100, Kd=50` 为默认值，运行时通过 `control_set_gains()`
   从设置（菜单 PID比例/积分/微分：Kp 1–100、Ki/Kd 0–500）加载；输出按 5 V 满功率归一化（1000=100%），
   **增益按 `max_out/1000` 缩放**（20V 下 P/I/D 相对可用功率保持一致，5V max_out≈1000 时行为不变），
   积分仅在 |误差|≤12°C 时累积并限幅 max_out/4，带抗饱和；VBUS² 折算到实际占空比。
+  有符号除法统一走 `div_s32_trunc()`（无符号除法），避免链接 `__divsi3`（省 ~468 B）。
 - `Src/power.c/h`：热预算与功率数学（已从 main 拆出）：`power_r_total_milliohm`（R(T) 模型，
   `R_COLD_TOTAL_MILLIOHM=2800`、`R_HOT_ALPHA_MILLI_PER_C=600`）、`power_duty_cap`（470Ω 热预算
   `RES_470_ALLOW_UW=125000` 与 `power_limit_w` 取小）、`power_max_out`、`power_duty_q4`（1/16 计数目标）、2s 环形平均
