@@ -10,7 +10,7 @@
 - 显示：0.54" CH1115 96×32 OLED，PA5/PA6 软件 I2C；统一像素字库由构建脚本生成（见下）。
 - 交互：PA0 左 / PA1 中 / PA2 右三键 + PA7 振动开关 U10；中键长按进设置。
 - 加热：PB0（TIM1_CH2N，20 kHz）经 Q1 驱动 AON7401 P-MOS；ADC PA3 热电偶（8551S 增益 221）、PA4 VBUS。
-- 当前尺寸：debug RAM 2728 B / Flash 21124 B；release RAM 2728 B / Flash 19180 B。
+- 当前尺寸：debug RAM 2728 B / Flash 21544 B；release RAM 2728 B / Flash 19476 B。
 
 ## ⛔ 硬性安全约束（任何改动都不得违反）
 
@@ -93,6 +93,15 @@ cmake --build --preset debug --target flash                # pyOCD 烧录（也�
 - `Src/control.c`：整数 PID；`Kp=25, Ki=100, Kd=50` 为默认值，运行时通过 `control_set_gains()`
   从设置（菜单 PID比例/积分/微分：Kp 1–100、Ki/Kd 0–500）加载；输出按 5 V 满功率归一化（1000=100%），
   积分仅在 |误差|≤12°C 时累积并限幅 max_out/4，带抗饱和；VBUS² 折算到实际占空比。
+- `Src/power.c/h`：热预算与功率数学（已从 main 拆出）：`power_r_total_milliohm`（R(T) 模型，
+  `R_COLD_TOTAL_MILLIOHM=2800`、`R_HOT_ALPHA_MILLI_PER_C=600`）、`power_duty_cap`（470Ω 热预算与
+  `power_limit_w` 取小）、`power_max_out`、`power_duty_q4`（1/16 计数目标）、2s 环形平均
+  `power_avg_push/reset/avg_duty_q4/estimate_x10`、`power_blanking_us`（VBUS 线性消隐 2..20ms）。
+- `Src/menu.c/h`：设置列表状态机（已从 main 拆出）：`menu_enter` 复制工作副本 `g_edit`、
+  `menu_adjust(dir,now)`（12 项调整/步进/范围，更新编辑副本与按键活动时间，不改生效配置）、
+  `menu_short_press/long_press` 返回 `MENU_EVT_ADVANCE/APPLY/RESET_DEFAULT/DISCARD`、
+  `menu_tick`（60s 超时放弃）、`menu_value_text`/`menu_item_name`、`menu_mode/index/edit`。
+  目前 12 项/4 页，PID 三项同页；应用/保存由 main 按事件执行。
 - `Src/sensors.c`：ADC 每次转换前禁 ADEN/重设 CHSELR（PY32F002A 限制）；每次测温丢弃第一次 PA3 后
   取 8 次平均；温度换算 `T = mcu_c + offset + LUT(pa3_raw) × gain/1000`，其中 10 点表 `k_tip_lut_x10`
   覆盖 PA3 0..4095（步长 455，线性插值），初始斜率 0.3838°C/count（3.3V/4096÷221÷9.5µV/°C）。
@@ -108,7 +117,7 @@ cmake --build --preset debug --target flash                # pyOCD 烧录（也�
 - `Src/stats.c/h`：统计页 `0x08007E80`/`0x08007F00` 双页乒乓（128 B，magic `0x43323153`，seq+CRC16）；
   字段 `total_heat_s`(u32)、8 类故障计数(u16)、`boot_count`(u32)、`iwdg_reset_count`(u16)、`reset_flags`；
   所有计数饱和累加（不回绕）；事件（停止/休眠/跳闸）及加热中每 5 分钟写 Flash；上电加载到 `g_stat_*`。
-- **设置界面**（`Src/main.c` 菜单状态机）：12 项 / 4 页 / 每页 3 行自动换页（选中行首 `>`）：
+- **设置界面**（`Src/menu.c` 状态机 + `main.c` 事件分派）：12 项 / 4 页 / 每页 3 行自动换页（选中行首 `>`）：
   1) 温度偏移 / 温度增益 / 休眠时间；2) 待机温度 / 左右手 / 语言；
   3) PID比例 / PID积分 / PID微分（三项同页）；4) 功率限幅 / 恢复默认 / 应用退出。
   短按中键下一项；长按中键任意位置应用并退出；60 s 无按键自动放弃退出；`APPLY` 默认“是”
@@ -117,8 +126,7 @@ cmake --build --preset debug --target flash                # pyOCD 烧录（也�
   `apply_settings()` 负责写入 `g_cfg` 后同步外设/传感器/显示方向/按键交换/PID。
 - **首屏**：左侧 3× 大字温度/故障码（最多 3 字符）；右侧 x=58 四行：状态+目标（`ON 200`/`BST400`/
   `SBY150`/`SLP400`/`OFF400`）、VBUS（`V20.00`）、平均占空比（`D01%`）、预估功率（`P25.5W`）。
-  功率模型 `R_total(T)=R_COLD_TOTAL_MILLIOHM(2800)×(1+R_HOT_ALPHA_MILLI_PER_C(600e-3)×(T−25))`，
-  `P = VBUS²/R_total(T) × avg_duty`，avg_duty 为 20×100 ms 环形平均；宏在 `main.c`。
+- 功率估算 `power.c`：`P = VBUS²/R_total(T) × avg_duty`，avg_duty 为 20×100 ms 环形平均；宏在 `power.c`。
 
 ## 调试与 gotcha
 

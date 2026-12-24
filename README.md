@@ -141,8 +141,8 @@ pyocd flash -e sector -O load.post_reset=emulated -f 1000000 --target py32f002ax
 ```text
 fw/
 ├─ Inc/                  # 应用头文件（board/control/display/heater/input/sensors/settings/stats 等）
-├─ Src/                  # 应用源码（main.c、control.c、display.c、heater.c、sensors.c、
-│                        #   settings.c、stats.c、input.c、board.c、ui_strings.c、py32f0xx_it.c）
+├─ Src/                  # 应用源码（main.c、menu.c、power.c、control.c、display.c、heater.c、
+│                        #   sensors.c、settings.c、stats.c、input.c、board.c、ui_strings.c、py32f0xx_it.c）
 ├─ cmake/                # GNU Arm 工具链探测
 ├─ ld/py32f002ax5.ld     # 链接脚本（32 KB Flash / 3 KB RAM；统计页/配置页保护区）
 ├─ startup/              # 启动文件

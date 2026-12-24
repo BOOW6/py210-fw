@@ -109,7 +109,7 @@ v1 手动 PWM 与测温已在 5V 实机验证；v2 闭环参数尚待实机验�
 ```text
 fw/
 ├─ Inc/                  # board/control/display/heater/input/sensors/py32f0xx_it 头文件
-├─ Src/                  # main.c、board.c、control.c、display.c、heater.c、input.c、sensors.c、py32f0xx_it.c
+├─ Src/                  # main.c、menu.c、power.c、board.c、control.c、display.c、heater.c、input.c、sensors.c、settings.c、stats.c、py32f0xx_it.c
 ├─ startup/              # 厂商 GCC 启动文件（去掉未使用的 __libc_init_array 调用）
 ├─ Src/system_py32f0xx.c # 厂商 CMSIS SystemInit/SystemCoreClock
 ├─ ld/py32f002ax5.ld     # 厂商链接脚本，FLASH 改为实际 32 KB
@@ -253,6 +253,7 @@ A0000 T23 M23
   v8 设置界面改为列表式（3 行/页自动换页、工作副本 `g_edit`、APPLY YES/NO、RESET 直接恢复）：debug RAM 2440 B / Flash 16360 B；release RAM 2440 B / Flash 14824 B。
   v9 加入故障码与安全监测、待机/菜单超时、OLED 调暗、5°C 步进+连调、Boost、瓦特限幅(配置 v3)、统计持久化(`stats.c`)：debug RAM 2696 B / Flash 20048 B；release RAM 2696 B / Flash 18060 B。
   v10 中文字库/统一字库（`tools/gen_ui_font.py` 生成：ASCII 来自 u8g2 6x10、汉字来自 Fusion Pixel 10px）、设置页中英文与 PID 参数（配置 v4）：debug RAM 2728 B / Flash 21124 B；release RAM 2728 B / Flash 19180 B。
+  v11 拆分 `Src/power.c`（功率/热预算数学与平均）与 `Src/menu.c`（设置列表状态机/格式化）出 `main.c`：debug RAM 2728 B / Flash 21544 B；release RAM 2728 B / Flash 19476 B（main.c 1364→约 1009 行）。
 
 ## 中文字库与构建时子集化
 
