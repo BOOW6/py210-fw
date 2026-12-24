@@ -1,5 +1,11 @@
 #include "ui_strings.h"
 
+/* ui-generated-chars: 0123456789+-.%> CSWDVPONBTYLFEHIMK */
+/* Characters above are emitted dynamically by ui.c/menu.c/safety.c (digits,
+   signs, units, status/fault codes, menu marker, space). Keep this list in
+   sync when adding UI text that is not a string literal in this file; the
+   font subset generator reads it in addition to the string literals. */
+
 const char * const k_ui_menu_names[2][UI_MENU_ITEM_COUNT] = {
     {
         "温度偏移",

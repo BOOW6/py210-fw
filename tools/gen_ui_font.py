@@ -237,10 +237,27 @@ def bdf_pixels(width, rows, height):
     return pixels
 
 
-def collect_non_ascii(strings_path):
+def collect_chars(strings_path):
+    """Collect characters from C string literals in the strings file plus the
+    characters listed in its "ui-generated-chars:" comment."""
     with open(strings_path, "rb") as f:
         text = f.read().decode("utf-8")
-    return sorted({ord(ch) for ch in text if ord(ch) >= 0x80})
+    chars = set()
+    for m in re.finditer(r'"((?:[^"\\]|\\.)*)"', text):
+        lit = m.group(1)
+        i = 0
+        while i < len(lit):
+            ch = lit[i]
+            if ch == "\\" and i + 1 < len(lit):
+                i += 2
+                continue
+            chars.add(ord(ch))
+            i += 1
+    m = re.search(r"ui-generated-chars:\s*([^\n]*?)\s*\*/", text)
+    if m:
+        for ch in m.group(1).strip():
+            chars.add(ord(ch))
+    return chars
 
 
 def pack_pixels(width, height, pixels):
@@ -269,8 +286,12 @@ def main():
 
     glyph_data = {}  # cp -> (advance, top, width, height, byte_rows)
 
+    needed = sorted(collect_chars(args.strings))
+    ascii_cps = [cp for cp in needed if 0x20 <= cp <= 0x7E]
+    non_ascii_cps = [cp for cp in needed if cp >= 0x80]
+
     # ASCII from u8g2 6x10 font (overrides Fusion ASCII).
-    for cp in range(0x20, 0x7F):
+    for cp in ascii_cps:
         if cp not in u8g2_glyphs:
             print(f"warning: u8g2 glyph missing for U+{cp:04X}", file=sys.stderr)
             continue
@@ -283,7 +304,7 @@ def main():
         glyph_data[cp] = (adv, top, w, h, pack_pixels(w, h, pixels) if w > 0 and h > 0 else b"")
 
     # Non-ASCII from Fusion Pixel BDF.
-    for cp in collect_non_ascii(args.strings):
+    for cp in non_ascii_cps:
         if cp not in bdf_glyphs:
             print(f"warning: BDF glyph missing for U+{cp:04X}", file=sys.stderr)
             continue

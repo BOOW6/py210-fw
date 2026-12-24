@@ -22,6 +22,14 @@ static const int16_t k_tip_lut_x10[TEMP_LUT_POINTS] = {
     0, 1747, 3494, 5242, 6989, 8736, 10483, 12230, 13978, 15725
 };
 
+static int32_t div_s32_trunc(int32_t num, uint32_t den)
+{
+    if (num < 0) {
+        return -(int32_t)((uint32_t)(-num) / den);
+    }
+    return (int32_t)((uint32_t)num / den);
+}
+
 static int32_t tip_delta_x10_from_lut(uint16_t pa3_raw)
 {
     uint32_t idx;
@@ -42,7 +50,7 @@ static int32_t tip_delta_x10_from_lut(uint16_t pa3_raw)
     }
     y0 = k_tip_lut_x10[idx];
     y1 = k_tip_lut_x10[idx + 1u];
-    return y0 + ((y1 - y0) * (int32_t)rem) / (int32_t)TEMP_LUT_STEP;
+    return y0 + (int32_t)(((uint32_t)(y1 - y0) * rem) / TEMP_LUT_STEP);
 }
 
 static void delay_loop(uint32_t count)
@@ -207,8 +215,8 @@ void sensors_poll(sensors_state_t *state)
     state->vbus_mv = (uint16_t)(((uint32_t)pa4 * 3300u * 85u + 20475u) / 40950u);
 
     /* Internal temperature: V25=0.76V, 2.5mV/C, +30 offset (reference curve). */
-    mcu_mv = ((int32_t)ch11 * 3300) / 4096;
-    mcu_c = 30 + ((mcu_mv - 760) * 2) / 5;
+    mcu_mv = (int32_t)(((uint32_t)ch11 * 3300u) / 4096u);
+    mcu_c = 30 + div_s32_trunc((mcu_mv - 760) * 2, 5u);
     state->mcu_c = (int16_t)mcu_c;
 
     if (pa3 > 3800u) {
@@ -218,11 +226,12 @@ void sensors_poll(sensors_state_t *state)
     } else {
         state->tip_open = 0u;
         tip_x10 = (mcu_c * 10) + (g_temp_offset_c * 10) +
-                  (((tip_delta_x10_from_lut(pa3) * g_temp_gain_permille) + 500) / 1000);
+                  (int32_t)(((uint32_t)tip_delta_x10_from_lut(pa3) *
+                             (uint32_t)g_temp_gain_permille + 500u) / 1000u);
         if (tip_x10 >= 0) {
-            tip_c = (tip_x10 + 5) / 10;
+            tip_c = (int16_t)div_s32_trunc(tip_x10 + 5, 10u);
         } else {
-            tip_c = (tip_x10 - 5) / 10;
+            tip_c = (int16_t)div_s32_trunc(tip_x10 - 5, 10u);
         }
         state->tip_c = (int16_t)tip_c;
         state->tip_c_x10 = (int16_t)tip_x10;
