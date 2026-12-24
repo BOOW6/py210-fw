@@ -78,6 +78,8 @@ set(APP_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/control.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/power.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/menu.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Src/safety.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Src/ui.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/settings.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/stats.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/Src/ui_strings.c"

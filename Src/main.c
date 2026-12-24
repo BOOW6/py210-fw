@@ -5,9 +5,11 @@
 #include "input.h"
 #include "menu.h"
 #include "power.h"
+#include "safety.h"
 #include "sensors.h"
 #include "settings.h"
 #include "stats.h"
+#include "ui.h"
 
 #include "py32f0xx.h"
 
@@ -19,8 +21,6 @@
 #define SETPOINT_STEP_C    5
 #define HEAT_TIMEOUT_MS    600000u
 #define TEMP_TRIP_C        430
-#define VBUS_MIN_HEAT_MV   3500u
-#define VBUS_MAX_HEAT_MV   22000u
 #define KEY_LOCKOUT_MS     50u
 #define MID_LONG_PRESS_MS  1000u
 #define SETPOINT_SAVE_DELAY_MS 2000u
@@ -33,14 +33,6 @@
 #define BOOST_DELTA_C      50
 #define BOOST_DURATION_MS  30000u
 #define BOOST_CHORD_MS     300u
-#define TEMP_MIN_VALID_C   (-50)
-#define TEMP_MAX_VALID_C   600
-#define TEMP_MAX_STEP_X10  1000 /* 100 C per 100 ms: above real 20V ramp, catches gross glitches */
-#define NOHEAT_TIMEOUT_MS  10000u
-#define NOHEAT_MIN_RISE_X10 50
-#define OFF_RISE_WINDOW_MS 5000u
-#define OFF_RISE_LIMIT_X10 100
-#define FAULT_LATCH_MS     5000u
 #define STATS_FLUSH_INTERVAL_MS 300000u
 #define DITHER_PERIOD_MS   10u
 #define TRACE_LEN          32u
@@ -131,104 +123,7 @@ static uint32_t g_boost_until_ms;
 static uint8_t g_boost_chord_active;
 static uint32_t g_boost_chord_ms;
 static uint8_t g_boost_chord_fired;
-static uint8_t g_fault_latch_code;
-static uint32_t g_fault_latch_ms;
-static uint8_t g_fault_block;
-static int16_t g_prev_tip_x10;
-static uint8_t g_prev_tip_valid;
-static uint32_t g_noheat_ms;
-static int16_t g_noheat_base_x10;
-static uint32_t g_off_rise_start_ms;
-static int16_t g_off_rise_base_x10;
-static uint8_t g_off_rise_valid;
-static uint8_t g_prev_sensor_ok;
 static uint32_t g_stats_flush_ms;
-
-static char *append_char(char *p, char c)
-{
-    *p++ = c;
-    return p;
-}
-
-static char *append_text(char *p, const char *text)
-{
-    while (*text != '\0') {
-        *p++ = *text++;
-    }
-    return p;
-}
-
-static char *append_uint(char *p, uint32_t value, int min_width, char pad)
-{
-    char tmp[10];
-    int n = 0;
-
-    do {
-        tmp[n++] = (char)('0' + (value % 10u));
-        value /= 10u;
-    } while (value != 0u);
-    while (n < min_width) {
-        tmp[n++] = pad;
-    }
-    while (n > 0) {
-        *p++ = tmp[--n];
-    }
-    return p;
-}
-
-static uint8_t persistent_fault_code(void)
-{
-    if (g_sensors.ok == 0u) {
-        return FAULT_SEN;
-    }
-    if (g_sensors.tip_open != 0u) {
-        return FAULT_OPN;
-    }
-    if (g_sensors.vbus_mv > VBUS_MAX_HEAT_MV) {
-        return FAULT_OVP;
-    }
-    if (g_sensors.vbus_mv < VBUS_MIN_HEAT_MV) {
-        return FAULT_LOV;
-    }
-    return FAULT_NONE;
-}
-
-static uint8_t active_fault_code(uint32_t now)
-{
-    uint8_t code = persistent_fault_code();
-
-    if (code != FAULT_NONE) {
-        return code;
-    }
-    if ((g_fault_latch_code != FAULT_NONE) &&
-        ((uint32_t)(now - g_fault_latch_ms) < FAULT_LATCH_MS)) {
-        return g_fault_latch_code;
-    }
-    return FAULT_NONE;
-}
-
-static const char *fault_code_text(uint8_t code)
-{
-    switch (code) {
-    case FAULT_SEN: return "SEN";
-    case FAULT_OPN: return "OPN";
-    case FAULT_OVP: return "OVP";
-    case FAULT_LOV: return "LOV";
-    case FAULT_HOT: return "HOT";
-    case FAULT_TIM: return "TIM";
-    case FAULT_NOH: return "NOH";
-    case FAULT_STK: return "STK";
-    default: return "";
-    }
-}
-
-static void latch_fault(uint8_t code, uint32_t now)
-{
-    g_fault_latch_code = code;
-    g_fault_latch_ms = now;
-    stats_add_fault(code);
-    stats_flush();
-}
 
 static void note_activity(uint32_t now)
 {
@@ -237,14 +132,6 @@ static void note_activity(uint32_t now)
     if ((g_standby_active != 0u) && (g_heat_request != 0u)) {
         g_standby_active = 0u;
     }
-}
-
-static int can_heat(void)
-{
-    return (g_sensors.ok != 0u) && (g_sensors.tip_open == 0u) &&
-           (g_sensors.vbus_mv >= VBUS_MIN_HEAT_MV) &&
-           (g_sensors.vbus_mv <= VBUS_MAX_HEAT_MV) &&
-           (g_fault_block == 0u);
 }
 
 static void apply_dither_slice(void)
@@ -296,138 +183,47 @@ static void update_debug(void)
     g_dbg_pid_kd = g_cfg.pid_kd;
     g_dbg_standby_active = g_standby_active;
     g_dbg_boost_active = g_boost_active;
-    g_dbg_fault_code = active_fault_code(board_uptime_ms());
+    g_dbg_fault_code = safety_active_fault(&g_sensors, board_uptime_ms());
     g_dbg_display_dimmed = g_display_dimmed;
     g_dbg_avg_duty_q4 = power_avg_duty_q4();
     g_dbg_power_x10 = power_estimate_x10();
     g_dbg_r_total_mohm = power_r_total_milliohm(g_sensors.tip_c);
 }
 
-static void render_screen(void)
+static void build_view(ui_view_t *v)
 {
-    char big[4];
-    char line[8];
-    char *p;
+    uint32_t now = board_uptime_ms();
 
-    display_clear();
-
-    if (menu_is_open()) {
-        uint8_t idx = menu_index();
-        uint8_t page_start = (uint8_t)((idx / 3u) * 3u);
-        uint8_t row;
-        uint8_t lang = (g_cfg.language != 0u) ? 1u : 0u;
-        char mval[16];
-
-        for (row = 0u; row < 3u; row++) {
-            uint8_t item = (uint8_t)(page_start + row);
-            int16_t vw;
-            int vx;
-            int y = (int)(row * 10u);
-            if (item >= MENU_ITEM_COUNT) {
-                break;
+    v->menu_open = menu_is_open();
+    v->menu_index = menu_index();
+    v->language = g_cfg.language;
+    v->fault_code = safety_active_fault(&g_sensors, now);
+    v->tip_c = g_sensors.tip_c;
+    if (g_heat_request != 0u) {
+        if (g_standby_active != 0u) {
+            v->state = UI_STATE_STANDBY;
+            v->shown_setpoint_c = (uint16_t)g_cfg.standby_temp_c;
+        } else if (g_boost_active != 0u) {
+            int32_t boosted = (int32_t)g_setpoint_c + BOOST_DELTA_C;
+            if (boosted > SETPOINT_MAX_C) {
+                boosted = SETPOINT_MAX_C;
             }
-            menu_value_text(item, mval);
-            vw = display_ui_text_width(mval);
-            vx = 96 - (int)vw;
-            display_draw_ui_text(0, y, (item == idx) ? ">" : " ");
-            display_draw_ui_text(8, y, menu_item_name(item, lang));
-            display_draw_ui_text(vx, y, mval);
-        }
-        return;
-    }
-
-    {
-        uint32_t rnow = board_uptime_ms();
-        uint8_t fcode = active_fault_code(rnow);
-        if (fcode != FAULT_NONE) {
-            const char *ft = fault_code_text(fcode);
-            big[0] = ft[0];
-            big[1] = ft[1];
-            big[2] = ft[2];
-            big[3] = '\0';
-        } else if (g_sensors.tip_open != 0u) {
-            big[0] = 'O';
-            big[1] = 'P';
-            big[2] = 'N';
-            big[3] = '\0';
-        } else if (g_sensors.tip_c < 0) {
-            int32_t mag = -(int32_t)g_sensors.tip_c;
-            if (mag > 99) {
-                mag = 99;
-            }
-            p = big;
-            p = append_char(p, '-');
-            p = append_uint(p, (uint32_t)mag, 2, ' ');
-            *p = '\0';
-        } else if (g_sensors.tip_c > 999) {
-            big[0] = '9';
-            big[1] = '9';
-            big[2] = '9';
-            big[3] = '\0';
+            v->state = UI_STATE_BOOST;
+            v->shown_setpoint_c = (uint16_t)boosted;
         } else {
-            p = big;
-            p = append_uint(p, (uint32_t)g_sensors.tip_c, 3, ' ');
-            *p = '\0';
+            v->state = UI_STATE_ON;
+            v->shown_setpoint_c = (uint16_t)g_setpoint_c;
         }
+    } else if (g_sleep_active != 0u) {
+        v->state = UI_STATE_SLEEP;
+        v->shown_setpoint_c = (uint16_t)g_setpoint_c;
+    } else {
+        v->state = UI_STATE_OFF;
+        v->shown_setpoint_c = (uint16_t)g_setpoint_c;
     }
-    display_draw_text_x3(0, 1, big);
-
-    p = line;
-    {
-        uint16_t shown_sp = (uint16_t)g_setpoint_c;
-        if (g_heat_request != 0u) {
-            if (g_standby_active != 0u) {
-                p = append_text(p, "SBY");
-                shown_sp = (uint16_t)g_cfg.standby_temp_c;
-            } else if (g_boost_active != 0u) {
-                int32_t boosted = (int32_t)g_setpoint_c + BOOST_DELTA_C;
-                if (boosted > SETPOINT_MAX_C) {
-                    boosted = SETPOINT_MAX_C;
-                }
-                p = append_text(p, "BST");
-                shown_sp = (uint16_t)boosted;
-            } else {
-                p = append_text(p, "ON ");
-            }
-        } else if (g_sleep_active != 0u) {
-            p = append_text(p, "SLP");
-        } else {
-            p = append_text(p, "OFF");
-        }
-        p = append_uint(p, (uint32_t)shown_sp, 3, ' ');
-        *p = '\0';
-    }
-    display_draw_text(58, 0, line);
-
-    p = line;
-    p = append_char(p, 'V');
-    p = append_uint(p, (uint32_t)g_sensors.vbus_mv / 1000u, 1, ' ');
-    p = append_char(p, '.');
-    p = append_uint(p, ((uint32_t)g_sensors.vbus_mv % 1000u) / 10u, 2, '0');
-    *p = '\0';
-    display_draw_text(58, 8, line);
-
-    p = line;
-    p = append_char(p, 'D');
-    p = append_uint(p, ((uint32_t)power_avg_duty_q4() * 100u + 9600u) / 19200u, 2, '0');
-    p = append_char(p, '%');
-    *p = '\0';
-    display_draw_text(58, 16, line);
-
-    p = line;
-    p = append_char(p, 'P');
-    {
-        uint32_t power = power_estimate_x10();
-        if (power > 999u) {
-            power = 999u;
-        }
-        p = append_uint(p, power / 10u, 2, ' ');
-        p = append_char(p, '.');
-        p = append_char(p, (char)('0' + (power % 10u)));
-    }
-    p = append_char(p, 'W');
-    *p = '\0';
-    display_draw_text(58, 24, line);
+    v->vbus_mv = g_sensors.vbus_mv;
+    v->avg_duty_q4 = power_avg_duty_q4();
+    v->power_x10 = power_estimate_x10();
 }
 
 static void trace_reset(void);
@@ -441,9 +237,7 @@ static void clear_heater_output(void)
     g_dbg_duty_target = 0u;
     g_dbg_duty_q4 = 0u;
     g_boost_active = 0u;
-    g_noheat_ms = 0u;
-    g_prev_tip_valid = 0u;
-    g_off_rise_valid = 0u;
+    safety_monitor_reset();
     power_avg_reset();
 }
 
@@ -467,14 +261,12 @@ static void enter_sleep(void)
 
 static void start_heating(uint32_t now)
 {
-    if (can_heat() == 0) {
-        uint8_t code = persistent_fault_code();
+    if (safety_can_heat(&g_sensors) == 0u) {
+        uint8_t code = safety_persistent_fault(&g_sensors);
         if (code == FAULT_NONE) {
-            code = (g_fault_block != 0u) ? FAULT_STK : FAULT_SEN;
+            code = (safety_fault_blocked() != 0u) ? FAULT_STK : FAULT_SEN;
         }
-        stats_add_fault(code);
-        g_fault_latch_code = code;
-        g_fault_latch_ms = now;
+        safety_latch_blocked(code, now);
         g_dbg_heat_blocks++;
         return;
     }
@@ -546,15 +338,13 @@ static void handle_mid_long(uint32_t now)
     if (!menu_is_open()) {
         stop_heating();
         menu_enter(&g_cfg, now);
-        g_fault_latch_code = FAULT_NONE;
-        g_fault_block = 0u;
+        safety_clear_faults();
         g_display_dimmed = 0u;
         display_set_contrast(DISPLAY_CONTRAST_NORMAL);
         note_activity(now);
     } else {
         (void)menu_long_press();
-        g_fault_latch_code = FAULT_NONE;
-        g_fault_block = 0u;
+        safety_clear_faults();
         main_apply_settings_and_save(now);
     }
 }
@@ -563,22 +353,20 @@ static void handle_mid_short(uint32_t now)
 {
     if (menu_is_open()) {
         menu_event_t ev = menu_short_press(now);
-        g_fault_latch_code = FAULT_NONE;
+        safety_clear_latch();
         if (ev == MENU_EVT_APPLY) {
             main_apply_settings_and_save(now);
         } else if (ev == MENU_EVT_RESET_DEFAULT) {
             main_reset_settings(now);
         }
     } else if (g_sleep_active != 0u) {
-        g_fault_latch_code = FAULT_NONE;
-        g_fault_block = 0u;
+        safety_clear_faults();
         start_heating(now);
     } else if (g_heat_request != 0u) {
-        g_fault_latch_code = FAULT_NONE;
+        safety_clear_latch();
         stop_heating();
     } else {
-        g_fault_latch_code = FAULT_NONE;
-        g_fault_block = 0u;
+        safety_clear_faults();
         start_heating(now);
     }
 }
@@ -658,8 +446,7 @@ static void handle_keys(uint32_t now)
         if ((left_edge != 0u) || (right_edge != 0u)) {
             g_last_key_ms = now;
             note_activity(now);
-            g_fault_latch_code = FAULT_NONE;
-            g_fault_block = 0u;
+            safety_clear_faults();
 
             if (!menu_is_open() && (g_sleep_active != 0u)) {
                 start_heating(now);
@@ -720,7 +507,11 @@ int main(void)
     g_prev_right = g_input.right;
 
     sensors_poll(&g_sensors);
-    render_screen();
+    {
+        ui_view_t view;
+        build_view(&view);
+        ui_render(&view);
+    }
     (void)display_flush();
     update_debug();
 
@@ -793,7 +584,7 @@ int main(void)
 
         if ((g_heat_request != 0u) &&
             ((uint32_t)(now - g_heat_start_ms) >= HEAT_TIMEOUT_MS)) {
-            latch_fault(FAULT_TIM, now);
+            safety_latch_fault(FAULT_TIM, now);
             stop_heating();
             g_dbg_heat_trips++;
         }
@@ -823,53 +614,17 @@ int main(void)
             cnow = board_uptime_ms();
             g_dbg_poll_ms = (uint16_t)(cnow - poll_start);
 
-            if ((g_sensors.ok == 0u) && (g_prev_sensor_ok != 0u)) {
-                stats_add_fault(FAULT_SEN);
-            }
-            g_prev_sensor_ok = g_sensors.ok;
-
-            if (g_sensors.ok != 0u) {
-                if (g_sensors.tip_open == 0u) {
-                    int bad = 0;
-                    if ((g_sensors.tip_c < TEMP_MIN_VALID_C) ||
-                        (g_sensors.tip_c > TEMP_MAX_VALID_C)) {
-                        bad = 1;
-                    } else if (g_prev_tip_valid != 0u) {
-                        int32_t d = (int32_t)g_sensors.tip_c_x10 - (int32_t)g_prev_tip_x10;
-                        if ((d > TEMP_MAX_STEP_X10) || (d < -TEMP_MAX_STEP_X10)) {
-                            bad = 1;
-                        }
+            {
+                uint8_t safety_trips = safety_monitor_sensors(
+                    &g_sensors, cnow, (uint8_t)((g_heat_request != 0u) ? 1u : 0u));
+                if ((safety_trips & SAFETY_TRIP_SEN) != 0u) {
+                    if (g_heat_request != 0u) {
+                        stop_heating();
                     }
-                    if (bad != 0) {
-                        if (g_heat_request != 0u) {
-                            stop_heating();
-                        }
-                        latch_fault(FAULT_SEN, cnow);
-                        g_dbg_heat_trips++;
-                    }
-                    g_prev_tip_x10 = g_sensors.tip_c_x10;
-                    g_prev_tip_valid = 1u;
-                } else {
-                    g_prev_tip_valid = 0u;
+                    g_dbg_heat_trips++;
                 }
-
-                if ((g_heat_request == 0u) && (g_sensors.tip_open == 0u)) {
-                    if (g_off_rise_valid == 0u) {
-                        g_off_rise_valid = 1u;
-                        g_off_rise_base_x10 = g_sensors.tip_c_x10;
-                        g_off_rise_start_ms = cnow;
-                    } else if ((uint32_t)(cnow - g_off_rise_start_ms) >= OFF_RISE_WINDOW_MS) {
-                        if (((int32_t)g_sensors.tip_c_x10 - (int32_t)g_off_rise_base_x10) >=
-                            OFF_RISE_LIMIT_X10) {
-                            g_fault_block = 1u;
-                            latch_fault(FAULT_STK, cnow);
-                            g_dbg_heat_trips++;
-                        }
-                        g_off_rise_base_x10 = g_sensors.tip_c_x10;
-                        g_off_rise_start_ms = cnow;
-                    }
-                } else {
-                    g_off_rise_valid = 0u;
+                if ((safety_trips & SAFETY_TRIP_STK) != 0u) {
+                    g_dbg_heat_trips++;
                 }
             }
 
@@ -885,13 +640,14 @@ int main(void)
             }
 
             if (g_heat_request != 0u) {
-                if ((can_heat() == 0) || (g_sensors.tip_c >= TEMP_TRIP_C)) {
+                if ((safety_can_heat(&g_sensors) == 0u) ||
+                    (g_sensors.tip_c >= TEMP_TRIP_C)) {
                     uint8_t code = (g_sensors.tip_c >= TEMP_TRIP_C) ? FAULT_HOT :
-                                   persistent_fault_code();
+                                   safety_persistent_fault(&g_sensors);
                     if (code == FAULT_NONE) {
-                        code = (g_fault_block != 0u) ? FAULT_STK : FAULT_SEN;
+                        code = (safety_fault_blocked() != 0u) ? FAULT_STK : FAULT_SEN;
                     }
-                    latch_fault(code, cnow);
+                    safety_latch_fault(code, cnow);
                     stop_heating();
                     g_dbg_heat_trips++;
                 } else {
@@ -917,23 +673,10 @@ int main(void)
                     out = control_step(&g_control, (int16_t)target_c,
                                        g_sensors.tip_c_x10, max_out);
 
-                    if (out > (uint16_t)(max_out / 2u)) {
-                        if (g_noheat_ms == 0u) {
-                            g_noheat_base_x10 = g_sensors.tip_c_x10;
-                        }
-                        g_noheat_ms += CONTROL_PERIOD_MS;
-                        if (((int32_t)g_sensors.tip_c_x10 - (int32_t)g_noheat_base_x10) >=
-                            NOHEAT_MIN_RISE_X10) {
-                            g_noheat_ms = 0u;
-                        } else if (g_noheat_ms >= NOHEAT_TIMEOUT_MS) {
-                            noheat_trip = 1;
-                        }
-                    } else {
-                        g_noheat_ms = 0u;
-                    }
+                    noheat_trip = (int)safety_monitor_heating(
+                        &g_sensors, out, max_out, CONTROL_PERIOD_MS, cnow);
 
                     if (noheat_trip != 0) {
-                        latch_fault(FAULT_NOH, cnow);
                         stop_heating();
                         g_dbg_heat_trips++;
                     } else {
@@ -1001,7 +744,11 @@ int main(void)
                 display_set_contrast(DISPLAY_CONTRAST_NORMAL);
                 g_display_dimmed = 0u;
             }
-            render_screen();
+            {
+                ui_view_t view;
+                build_view(&view);
+                ui_render(&view);
+            }
             (void)display_flush();
             update_debug();
         }

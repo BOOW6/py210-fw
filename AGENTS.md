@@ -10,7 +10,7 @@
 - 显示：0.54" CH1115 96×32 OLED，PA5/PA6 软件 I2C；统一像素字库由构建脚本生成（见下）。
 - 交互：PA0 左 / PA1 中 / PA2 右三键 + PA7 振动开关 U10；中键长按进设置。
 - 加热：PB0（TIM1_CH2N，20 kHz）经 Q1 驱动 AON7401 P-MOS；ADC PA3 热电偶（8551S 增益 221）、PA4 VBUS。
-- 当前尺寸：debug RAM 2728 B / Flash 21544 B；release RAM 2728 B / Flash 19476 B。
+- 当前尺寸：debug RAM 2736 B / Flash 21680 B；release RAM 2736 B / Flash 19620 B。
 
 ## ⛔ 硬性安全约束（任何改动都不得违反）
 
@@ -78,9 +78,12 @@ cmake --build --preset debug --target flash                # pyOCD 烧录（也�
 
 - `Src/board.c`：24 MHz HSI、GPIO 安全初始化、SysTick 1 ms、IWDG（LSI/32/1024 ≈1 s）、
   DBGMCU `APBFZ1.DBG_IWDG_STOP`（调试 halt 时冻结 IWDG，正常运行不变）。
-- `Src/main.c`（主流程，`for(;;) { __WFI(); ... }`）：
+- `Src/main.c`：仅保留主循环 tick 编排、外设初始化、按键去抖/长按/连调计时、加热状态转换
+  （`clear_heater_output/stop_heating/enter_sleep/start_heating`，串起 heater/control/power/stats/trace）、
+  应用/保存设置事件及 `update_debug`；不再包含功率数学、菜单状态机、渲染和故障监测实现。
   - 每 100 ms 控制周期：`heater_suspend_for_sample()` → 按 VBUS 线性消隐（5 V→2 ms，20 V→20 ms）→
-    `sensors_poll()` → 合理性/安全检测 → PID（`control_step`）→ 1/16 计数目标 → `apply_dither_slice()`；
+    `sensors_poll()` → `safety_monitor_sensors()` → PID（`control_step`）→ `safety_monitor_heating()` →
+    1/16 计数目标 → `apply_dither_slice()`；
   - 每 10 ms 占空比抖动（1/16 分辨率，解决 20 V 下 1 个 PWM 计数 ≈0.09 W 的量化问题）；
   - 每 200 ms 显示刷新（含 OLED 30 s 无操作调暗 0x48→0x10，按键/U10/入菜单恢复）；
   - 状态：`ON`（`g_heat_request`，`g_standby_active=0`）→ 无活动 `sleep_timeout_s` 后 `SBY`
@@ -90,6 +93,15 @@ cmake --build --preset debug --target flash                # pyOCD 烧录（也�
     或到下次按键。`SEN` 判据：ADC 失败、读数越界（-50..600°C）、单周期跳变 >100°C/100ms
     （**不要改回 30°C**：20 V 冷机启动实测 100 ms 内可升 33°C，会误报）；`NOH`：`out > max_out/2`
     持续 10 s 且温升 <5°C；`STK`：关断后 5 s 温升 ≥10°C（锁存并禁止加热，按键/进菜单清除）。
+- `Src/safety.c/h`（已从 main 拆出）：故障码判定/锁存/显示文本（`safety_persistent_fault`、
+  `safety_active_fault`、`safety_fault_text`、`safety_latch_fault/blocked`、`safety_clear_latch/faults`）、
+  `safety_can_heat`/`safety_fault_blocked`，以及合理性监测状态机：`safety_monitor_sensors`（返回
+  `SAFETY_TRIP_SEN/STK` 位，含传感器失败计数、量程/速率判定、关断后升温 STK 锁存）、
+  `safety_monitor_heating`（强输出无温升 NOH）、`safety_monitor_reset`（清加热输出时调用）。
+  锁存后停热、跳闸计数、状态转换仍由 main 编排。
+- `Src/ui.c/h`（已从 main 拆出）：`ui_view_t` 只读快照（菜单状态/故障码/温度/状态枚举/显示设定值/
+  VBUS/平均占空比/功率）→ `ui_render(&view)` 纯绘制（首屏 3× 大字、右侧四行、设置列表 3 行），
+  不读业务全局；`build_view()` 仍在 main 负责填快照（状态枚举 `UI_STATE_OFF/ON/BOOST/STANDBY/SLEEP`）。
 - `Src/control.c`：整数 PID；`Kp=25, Ki=100, Kd=50` 为默认值，运行时通过 `control_set_gains()`
   从设置（菜单 PID比例/积分/微分：Kp 1–100、Ki/Kd 0–500）加载；输出按 5 V 满功率归一化（1000=100%），
   积分仅在 |误差|≤12°C 时累积并限幅 max_out/4，带抗饱和；VBUS² 折算到实际占空比。
