@@ -86,15 +86,15 @@ uint16_t power_estimate_x10(void)
    blanking) to keep each 470R within RES_470_ALLOW_UW (125mW, full 0805
    rating; raised from the earlier 95.6mW budget after PCB+case thermal test).
    A second cap limits P = VBUS^2/R(T) * duty <= power_limit_w. */
-uint16_t power_duty_cap(uint16_t vbus_mv, int16_t tip_c, uint8_t limit_w)
+uint16_t power_thermal_duty_cap(uint16_t vbus_mv, int16_t tip_c)
 {
     uint32_t vtop_mv = ((uint32_t)vbus_mv * RES_TOP_OHM) / (RES_TOP_OHM + RES_BOT_OHM);
     uint32_t p_on_uw;
     uint32_t cap = HEATER_PWM_PERIOD;
-    uint32_t full_mw;
-    uint32_t cap_w;
-    uint16_t r_mohm;
 
+    if (vbus_mv == 0u) {
+        return 0u;
+    }
     if (vtop_mv != 0u) {
         p_on_uw = (vtop_mv * vtop_mv) / RES_470_OHM;
         if (p_on_uw != 0u) {
@@ -104,6 +104,14 @@ uint16_t power_duty_cap(uint16_t vbus_mv, int16_t tip_c, uint8_t limit_w)
             }
         }
     }
+    return (uint16_t)cap;
+}
+
+uint16_t power_watt_duty_cap(uint16_t vbus_mv, int16_t tip_c, uint8_t limit_w)
+{
+    uint32_t full_mw;
+    uint32_t cap_w;
+    uint16_t r_mohm;
 
     if (vbus_mv == 0u) {
         return 0u;
@@ -114,13 +122,18 @@ uint16_t power_duty_cap(uint16_t vbus_mv, int16_t tip_c, uint8_t limit_w)
         return 0u;
     }
     cap_w = ((uint32_t)limit_w * 1000u * HEATER_PWM_PERIOD) / full_mw;
-    if (cap_w < cap) {
-        cap = cap_w;
+    if (cap_w > HEATER_PWM_PERIOD) {
+        cap_w = HEATER_PWM_PERIOD;
     }
-    if (cap > HEATER_PWM_PERIOD) {
-        cap = HEATER_PWM_PERIOD;
-    }
-    return (uint16_t)cap;
+    return (uint16_t)cap_w;
+}
+
+/* Combined hard cap = min(thermal, watt). */
+uint16_t power_duty_cap(uint16_t vbus_mv, int16_t tip_c, uint8_t limit_w)
+{
+    uint16_t thermal = power_thermal_duty_cap(vbus_mv, tip_c);
+    uint16_t watt = power_watt_duty_cap(vbus_mv, tip_c, limit_w);
+    return (watt < thermal) ? watt : thermal;
 }
 
 /* PID output is normalized to 5V power: out=1000 means 100% duty at 5V.
@@ -171,15 +184,3 @@ uint16_t power_duty_q4(uint16_t out, uint16_t vbus_mv, uint16_t duty_cap)
     return (uint16_t)scaled;
 }
 
-/* Linear interpolation: 2ms at 5V, 20ms at 20V. */
-uint32_t power_blanking_us(uint16_t vbus_mv)
-{
-    if (vbus_mv <= HEATER_BLANKING_MIN_MV) {
-        return HEATER_BLANKING_MIN_US;
-    }
-    if (vbus_mv >= HEATER_BLANKING_MAX_MV) {
-        return HEATER_BLANKING_MAX_US;
-    }
-    return HEATER_BLANKING_MIN_US +
-           (((uint32_t)(vbus_mv - HEATER_BLANKING_MIN_MV) * 6u) / 5u);
-}

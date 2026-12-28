@@ -118,7 +118,7 @@ void safety_monitor_reset(void)
 }
 
 uint8_t safety_monitor_sensors(const sensors_state_t *sensors, uint32_t now,
-                               uint8_t heating)
+                               uint8_t heating, uint16_t step_ms)
 {
     uint8_t trips = 0u;
 
@@ -134,8 +134,10 @@ uint8_t safety_monitor_sensors(const sensors_state_t *sensors, uint32_t now,
                 (sensors->tip_c > TEMP_MAX_VALID_C)) {
                 bad = 1;
             } else if (g_prev_tip_valid != 0u) {
+                uint32_t dt_ms = (step_ms == 0u) ? 100u : (uint32_t)step_ms;
                 int32_t d = (int32_t)sensors->tip_c_x10 - (int32_t)g_prev_tip_x10;
-                if ((d > TEMP_MAX_STEP_X10) || (d < -TEMP_MAX_STEP_X10)) {
+                int32_t limit = (int32_t)(((uint32_t)TEMP_MAX_STEP_X10 * dt_ms) / 100u);
+                if ((d > limit) || (d < -limit)) {
                     bad = 1;
                 }
             }

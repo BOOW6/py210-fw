@@ -8,27 +8,31 @@
 
 - TIM1_CH2N（PB0 AF2）20 kHz PWM（`PSC=0, ARR=1199`，`CCR2=1200-duty`），
   `BDTR.MOE` 默认关闭；PB0 空闲状态为低
-- 测温消隐：采样前清 `MOE`，按 VBUS 线性映射等待时间（5V 对应 2ms、20V 对应 20ms，
-  公式 `blanking_us = 2000 + (VBUS_mV - 5000) × 6 / 5`，范围钳位 2..20ms），
-  丢弃第一次 PA3 转换后再平均 8 次；9–15V 为线性插值，尚未单独实测
-- 闭环 PID（`Src/control.c`）：100 ms 控制周期，整数 PID，输出按 5V 满功率归一化
+- 测温与加热：**自适应控制周期 + 20 kHz 门控突发基线**：
+  - 高功率模式 `100 ms` 周期（采样点脉冲起点后 `88 ms`），20 V 下 20 kHz 突发窗口 ≤75 ms（其他电压 ≤86 ms）；
+  - 稳态低功率模式 `200 ms` 周期（采样点 `185 ms`），20 kHz 突发仅数毫秒，随后静默 170–180 ms；切换阈值 `12%` 进入高功率、`7%` 退回低功率（滞回）；
+  - TIM16 作为 4 µs 分辨率门控定时器，窗口结束中断自动清 TIM1 `MOE` 并停计数；
+  - 按充电头额定电流限制突发包络：20 V 轨额定 3.25 A（65 W max，实取 3.1 A 余量），5/9/12/15 V 轨 3 A；限流折算保守使用冷态最小电阻 2.8 Ω（不依赖未标定的热态 R(T) 上升），防止热态实际包络超限；20 V 平均占空比仍严格 ≤ `duty_cap` 热预算；
+- 闭环 PID（`Src/control_pid.c`，`Src/control.c` 转发）：自适应 100/200 ms 控制周期，整数 PID，输出按 5V 满功率归一化
   （`1000` = 5V 满占空比等效功率）；默认设定 200°C，范围 50..400°C，过温保护 430°C：
   - 输出按 VBUS² 折算为实际 PWM 占空比，保持不同输入电压下环路增益/功率一致
-  - 积分项在误差 ±12°C 内启用并限制在最大输出的 25%，避免 5V 末段爬升过慢和大幅过冲
-  - 占空比目标以 1/16 PWM 计数分辨率保存，每 10 ms 做一次占空比抖动（dither），
-    解决 20V 下 1 个 PWM 计数 ≈ 0.09 W 的功率分辨率过粗问题
+  - 积分项在误差 ±25°C 内启用并限制在 `min(gain_max_out/4, 512)`（5V 上限仍为 250，20V 约 3.9–4.5W 积分权限，抑制宽积分窗口带来的过冲），避免 5V 末段爬升过慢和大幅过冲；默认 PID 参数 Kp=25 / Ki=100 / Kd=15
   - 20V 功率上限由栅极 470Ω 电阻功耗决定：20V 下 Q1 导通时单颗 470Ω 瞬时功耗
     `(20×235/335)²/470 ≈ 418.8mW`；原按 65°C 温升取 95.6mW 得 22.8% 占空比；
     实测 PCB+外壳散热温升未达 70°C 后，将 `RES_470_ALLOW_UW` 提高到 0805 额定 125mW：
-    20V 平均占空比 ≈ `125/418.8 ≈ 29.8%`（约 358/1200；100Ω 平均约 106mW）。
-    测量消隐（20V 20ms/100ms）在有效窗口内补偿（瞬时约 37%），100ms 平均仍按上述预算。
+    20V 平均占空比 ≈ `125/418.8 ≈ 29.8%`（约 358/1200；100Ω 平均约 106mW）；
+    新增热预算时间门控：未激活时允许 PID 请求（按 5 s 连续超预算宽限，限制激活后保持 60 s）；
+    宽限期间 PID 增益基准与积分基准固定为 `base_max_out`（min(热预算, 瓦特) 折算），仅把输出限幅提升到瓦特上限，超预算按未限幅请求 `last_req_out > base_max_out` 连续累计，退出宽限时输出连续无跳变；
+    限制激活期间 20 V 平均上限仍按 `duty_cap` 约束，菜单功率限幅可设 5–100 W（默认 60 W），
+    实际输出始终取“470Ω 热预算上限”与“瓦特折算上限”的较小值；
+    输入侧另按充电头额定限流（20 V 实取 3.1 A / 其他电压 3 A，按冷态 2.8 Ω 保守折算）。
     5V 下电阻功耗仅约 26mW/颗，允许 100% 占空比；该上限随实测 VBUS 动态计算。
   - 中键短按：开/关闭环加热（休眠时短按唤醒）
   - 右键：设定温度 +5°C；左键：-5°C；长按左右键 500ms 后每 120ms 连调
   - 左右键同时按住（≥300ms）：切换 Boost（目标 = min(设定+50°C, 400°C)，30s 后自动恢复；入菜单/休眠/关断取消）
   - 设定值修改后静置 2 s 自动写入 Flash 配置页（最后 1 页 0x08007F80，128B，CRC16），上电自动恢复；
     记录版本 v4（magic `0x43323130`）：setpoint/offset/gain/sleep_timeout_s/display_flip/power_limit_w/standby_temp_c/language/pid_kp/pid_ki/pid_kd；
-    v1–v3 记录通过 CRC 校验后迁移（旧字段保留，新字段取默认：中文、PID 25/100/50）
+    v1–v3 记录通过 CRC 校验后迁移（旧字段保留，新字段取默认：中文、PID 25/100/15）
   - 中键长按约 1 s：停止加热并进入列表式设置界面（每页 3 行，自动换页；选中行首 `>`；60s 无按键自动放弃退出）：
     - 短按中键：切到下一项；长按中键：应用并退出
     - 共 12 项 / 4 页：第1页 温度偏移/温度增益/休眠时间；第2页 待机温度/左右手/语言；
@@ -36,9 +40,9 @@
     - 英文界面（`语言=EN`）：Offset/Gain/Sleep/Standby/Rotate/Language/PID Kp/PID Ki/PID Kd/Max Power/Reset/Apply，值为 Right/Left、Yes/No、EN
     - 左右键调整：OFFSET ±1°C（±50）、GAIN ±1%（80–120%）、SLEEP 30/60/120/300s、STBY 100/150/200°C、
       ROT 左=右手/右=左手、LANG 左=中文/右=EN、PID Kp ±1（1–100）、Ki ±5（0–500）、Kd ±5（0–500）、
-      PWR ±5W（5–60W）、RESET 左=否/右=是、APPLY 左=否/右=是（默认 是）
+      PWR ±5W（5–100W，默认60W；实际仍受470Ω热预算与VBUS限流）、RESET 左=否/右=是、APPLY 左=否/右=是（默认 是）
     - 编辑在 `g_edit` 工作副本上进行：ROT/OFS/GAIN/语言/PID 均不即时生效，仅在应用时调用 `apply_settings()`（含 `control_set_gains()`）并保存
-    - `RESET=YES` 短按中键：直接恢复默认（中文、PID 25/100/50）、应用并保存退出；`APPLY=YES` 应用并保存退出；`APPLY=NO` 放弃并退出；长按中键任意位置=应用并退出
+    - `RESET=YES` 短按中键：直接恢复默认（中文、PID 25/100/15）、应用并保存退出；`APPLY=YES` 应用并保存退出；`APPLY=NO` 放弃并退出；长按中键任意位置=应用并退出
     - 公式为 `T = M + offset + LUT(PA3_raw) × (gain/1000)`；LUT 为 10 点表（PA3 0..4095，步长 455，线性插值），
       初始斜率 0.384°C/count（3.3V/4096÷221÷9.5µV/°C），后续标定只替换 `sensors.c` 的 `k_tip_lut_x10` 表
   - 安全与保护：
@@ -51,8 +55,8 @@
       待机持续 5min 无活动 → `SLP` 关断加热；任意键/U10 振动唤醒回 ON 设定值
     - 连续加热 10 分钟强制关断（OFF，`TIM`），需重新按键开启
     - 非菜单状态 30s 无按键/U10 → OLED 对比度 0x48→0x10 调暗，任意键/U10/入菜单恢复 0x48
-  - 功率限幅：`PWR` 为瓦特上限 5–60W（步进5W，默认60W），取“470Ω 热预算占空比上限”与
-    “P = VBUS²/R_total(T)×duty ≤ 限值”的较小值
+  - 功率限幅：`PWR` 为瓦特上限 5–100W（步进5W，默认60W），取“热预算（5 s 连续超预算后启用，保持 60 s）占空比上限”与
+    “P = VBUS²/R_total(T)×duty ≤ 限值”的较小值；20V 轨同时受充电头 3.1A（按冷态 2.8Ω 保守折算，对应额定 3.25A/65W 留余量）突发包络限流。
   - 统计持久化（`Src/stats.c`）：Flash 页 0x08007E80/0x08007F00 乒乓写入（128B，magic `0x43323153`，seq+CRC16）；
     记录累计加热秒（u32 饱和）、8 类故障计数（u16 饱和）、启动次数（u32）、IWDG 复位次数；
     事件触发及加热中每 5 分钟写入；上电加载到 `g_stat_*`（SWD 可读）；设置页与统计页互不影响
@@ -110,7 +114,7 @@ v1 手动 PWM 与测温已在 5V 实机验证；v2 闭环参数尚待实机验�
 ```text
 fw/
 ├─ Inc/                  # board/control/display/heater/input/sensors/py32f0xx_it 头文件
-├─ Src/                  # main.c、menu.c、power.c、safety.c、ui.c、board.c、control.c、display.c、heater.c、input.c、sensors.c、settings.c、stats.c、py32f0xx_it.c
+├─ Src/                  # main.c、menu.c、power.c、safety.c、ui.c、board.c、control.c、control_pid.c、display.c、heater.c、input.c、sensors.c、settings.c、stats.c、py32f0xx_it.c
 ├─ startup/              # 厂商 GCC 启动文件（去掉未使用的 __libc_init_array 调用）
 ├─ Src/system_py32f0xx.c # 厂商 CMSIS SystemInit/SystemCoreClock
 ├─ ld/py32f002ax5.ld     # 厂商链接脚本，FLASH 改为实际 32 KB
@@ -118,7 +122,7 @@ fw/
 ├─ third_party/u8g2/     # u8g2 Git submodule（来自原仓库，需初始化）
 ├─ third_party/py32/     # PY32F0xx Firmware V1.5.0 最小子集（入库，不再依赖外部 SDK）
 ├─ third_party/fusion-pixel-font/ # 首次构建前由 tools/fetch_font.py 下载（不入库）
-├─ tools/                # gen_ui_font.py、fetch_font.py、fonts/u8g2_font_6x10_tr.c
+├─ tools/                # gen_ui_font.py、fetch_font.py、swd_logger.py、fonts/u8g2_font_6x10_tr.c
 ├─ cmake/gnu-arm-none-eabi.cmake
 ├─ CMakeLists.txt
 ├─ CMakePresets.json     # debug / release
@@ -180,6 +184,9 @@ cmake --build --preset release
   仓库内 CMSIS pack），连接 GDB 到 `main`，并加载厂商 `py32f002axx.svd` 供外设寄存器查看。
 - PY32F002A 没有 pyOCD 内置 target，本仓库通过最小 CMSIS pack（`third_party/py32/pyocd/`）提供
   目标描述与 Flash 算法；本仓库不提供 OpenOCD 配置（若需 OpenOCD，请自行从 Puya 官网获取支持 PY32 的版本）。
+- 只读遥测采集（不 reset/halt/erase，输出到 `captures/`，默认 100 ms 采样）：
+  `python tools/swd_logger.py --elf build/release/c210.elf --duration 30`；
+  可选 `--scenario <name>` 输出到 `captures/compare/`，`--symbols-only` 仅检查符号解析。
 
 ## 调试变量
 

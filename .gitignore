@@ -24,3 +24,4 @@ compile_commands.json
 # Fetched before first build by tools/fetch_font.py (upstream, not redistributed)
 third_party/fusion-pixel-font/
 __pycache__/
+captures/

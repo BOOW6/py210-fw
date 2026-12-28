@@ -9,18 +9,13 @@
 
 ## 功能特性
 
-- **闭环控温**：100 ms 控制周期整数 PID（默认 Kp=25 / Ki=100 / Kd=50，菜单可调），
-  设定范围 50–400 °C；输出按 5 V 满功率归一化并按可用输出 `max_out` 自动缩放增益
-  （5 V/20 V 动态一致，20 V 满功率可维持到约 40 °C 误差），按 `VBUS²` 折算实际占空比，
-  10 ms 占空比抖动提供 1/16 PWM 计数分辨率。
-- **20 kHz 加热 PWM**：TIM1_CH2N（PB0），上电默认关断，`BDTR.MOE` 为总开关。
-- **20 V 安全功率上限**：按栅极 470 Ω 电阻热预算动态计算占空比上限（20 V 平均约 30%，
-  测量消隐窗口内瞬时约 37%，对应单只 0805 470 Ω 平均 ≤125 mW、100 Ω 约 106 mW），
-  并叠加 5–60 W 瓦特限幅；5 V 可 100%；测量消隐死区在有效窗口内补偿（100 ms 平均仍受热预算限制）。
+- **闭环控温**：自适应控制周期（高功率 100 ms / 稳态低功率 200 ms，7%/12% 滞回切换）整数 PID（默认 Kp=25 / Ki=100 / Kd=15，菜单可调），
+  设定范围 50–400 °C；输出按 5 V 满功率归一化并按基础可用输出 `base_max_out = power_max_out(min(thermal,watt))` 自动缩放增益（热预算宽限期仅提升输出限幅、不改增益），按 `VBUS²` 折算实际占空比；`control_step(..., step_ms)` 对微分/积分/温度 EMA 做 dt 归一化。
+- **20 kHz 门控加热 PWM**：TIM1_CH2N（PB0，20 kHz 载波）上电默认关断，`BDTR.MOE` 为总开关；每周期仅开头通过 TIM16（4 µs 分辨率）开启一段 PWM 突发窗口，窗口结束中断自动清 MOE，之后保持 0 V 到采样。
+- **供电轨限流与 20 V 热预算**：按 20 V 充电头额定 3.25 A（65 W max，突发包络取 3.1 A 留充电头/LDO 余量并按冷态 2.8 Ω 保守折算）、5/9/12/15 V 额定 3 A 限制 20 kHz 局部占空比（等效突发包络电流）；20 V 栅极 470 Ω 电阻热预算（单只 0805 平均 ≤125 mW，20 V 平均占空比约 30%）保持不变；当 PID 请求持续超过热预算达 **5 s** 后才启用热限幅，激活后保持 **60 s**；叠加 5–100 W 瓦特限幅（默认 60 W，可手动设到 100 W；实际输出仍受热预算、突发窗口与充电头限流约束）。
 - **测温与校准**：8551S 热电偶前端（增益 221）+ 内部温度传感器冷端补偿；
   10 点温度查找表（初始 0.384 °C/count 理论斜率），菜单提供 ±50 °C 偏移与 80–120% 增益校准。
-- **抗 20 V 采样饱和**：测温前清 MOE，按 VBUS 线性消隐（5 V→2 ms，20 V→20 ms），
-  丢弃首次 PA3 转换后 8 次平均。
+- **抗 20 V 采样饱和**：实测 20 V 停热后 PA3/8551S 残余恢复尾 τ≈50 ms；高功率模式周期末保留短静默，稳态低功率模式突发仅几毫秒后静默 170–180 ms 再采样；丢弃首次 PA3 转换后 8 次平均。
 - **中英文界面**：统一像素字库（ASCII 来自 u8g2 6x10，中文来自 Fusion Pixel 10px，
   构建时按字符串源文件自动子集生成，共 95 字形（按实际用到的字符自动裁剪））；菜单支持中文/EN 切换。
 - **首屏**：左侧 3× 放大温度（大字），右侧显示状态+设定温度、VBUS、平均占空比、
@@ -68,7 +63,7 @@
 │               │ P25.5W  │       ├────────────────────────┤
 └───────────────┴─────────┘       │>PID比例              25│
                                    │ PID积分             100│
-                                   │ PID微分              50│
+                                   │ PID微分              15│
                                    └────────────────────────┘
 ```
 
@@ -143,7 +138,7 @@ pyocd flash -e sector -O load.post_reset=emulated -f 1000000 --target py32f002ax
 ```text
 fw/
 ├─ Inc/                  # 应用头文件（board/control/display/heater/input/sensors/settings/stats 等）
-├─ Src/                  # 应用源码（main.c、menu.c、power.c、safety.c、ui.c、control.c、display.c、
+├─ Src/                  # 应用源码（main.c、menu.c、power.c、safety.c、ui.c、control.c、control_pid.c、display.c、
 │                        #   heater.c、sensors.c、settings.c、stats.c、input.c、board.c、ui_strings.c、py32f0xx_it.c）
 ├─ cmake/                # GNU Arm 工具链探测
 ├─ ld/py32f002ax5.ld     # 链接脚本（32 KB Flash / 3 KB RAM；统计页/配置页保护区）
@@ -152,6 +147,7 @@ fw/
 ├─ tools/
 │  ├─ gen_ui_font.py     # 构建前生成统一字库子集（ASCII: u8g2 6x10；汉字: Fusion Pixel）
 │  ├─ fetch_font.py      # 从上游下载 Fusion Pixel BDF（首次构建前运行一次）
+│  ├─ swd_logger.py      # 只读 SWD 遥测采集脚本（需 pyocd；输出到 captures/）
 │  └─ fonts/             # u8g2_font_6x10_tr.c（字库生成输入，不直接编译）
 ├─ third_party/
 │  ├─ u8g2/              # u8g2 上游 submodule（仅编译核心 csrc；OLED 图形缓冲/绘制）

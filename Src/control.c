@@ -1,119 +1,19 @@
 #include "control.h"
 
-/* Output is in 0.1% of 5V full power (1000 = 100% at 5V). */
-#define CONTROL_KP 25
-#define CONTROL_KI 100
-#define CONTROL_KD 50
-#define CONTROL_NEAR_E10 120
-#define CONTROL_I_DIV 4
-
-static int32_t g_kp = CONTROL_KP;
-static int32_t g_ki = CONTROL_KI;
-static int32_t g_kd = CONTROL_KD;
-
-static int32_t div_s32_trunc(int32_t num, uint32_t den)
-{
-    if (num < 0) {
-        return -(int32_t)((uint32_t)(-num) / den);
-    }
-    return (int32_t)((uint32_t)num / den);
-}
-
 void control_set_gains(uint16_t kp, uint16_t ki, uint16_t kd)
 {
-    g_kp = (int32_t)kp;
-    g_ki = (int32_t)ki;
-    g_kd = (int32_t)kd;
+    control_pid_set_gains(kp, ki, kd);
 }
 
 void control_reset(control_t *ctrl)
 {
-    ctrl->integral = 0;
-    ctrl->temp_filt_x10 = 0;
-    ctrl->prev_temp_x10 = 0;
-    ctrl->last_p = 0;
-    ctrl->last_i = 0;
-    ctrl->last_d = 0;
-    ctrl->last_out = 0;
-    ctrl->initialized = 0u;
+    control_pid_reset(ctrl);
 }
 
 uint16_t control_step(control_t *ctrl, int16_t setpoint_c,
-                      int16_t temp_x10, uint16_t max_out)
+                      int16_t temp_x10, uint16_t gain_max_out,
+                      uint16_t out_limit, uint16_t step_ms)
 {
-    int32_t temp_filt;
-    int32_t e10;
-    int32_t dt10;
-    int32_t p;
-    int32_t d;
-    int32_t out;
-    int32_t kp_s;
-    int32_t ki_s;
-    int32_t kd_s;
-
-    /* Gains are defined for out units of "0.1% of 5V full power" (1000).
-       Scale them with the currently available output (max_out) so the loop
-       responds in fractions of available power consistently at 5V and 20V
-       (at 5V max_out ~= 1000, leaving the original tuning unchanged). */
-    kp_s = (int32_t)(((uint32_t)g_kp * (uint32_t)max_out + 500u) / 1000u);
-    ki_s = (int32_t)(((uint32_t)g_ki * (uint32_t)max_out + 500u) / 1000u);
-    kd_s = (int32_t)(((uint32_t)g_kd * (uint32_t)max_out + 500u) / 1000u);
-
-    if (ctrl->initialized == 0u) {
-        ctrl->temp_filt_x10 = temp_x10;
-        ctrl->prev_temp_x10 = temp_x10;
-        ctrl->initialized = 1u;
-    } else {
-        int32_t diff = (int32_t)temp_x10 - ctrl->temp_filt_x10;
-        /* Truncate toward zero like signed /4, without calling __divsi3. */
-        if (diff >= 0) {
-            ctrl->temp_filt_x10 += diff >> 2;
-        } else {
-            ctrl->temp_filt_x10 -= (-diff) >> 2;
-        }
-    }
-
-    temp_filt = ctrl->temp_filt_x10;
-    e10 = (int32_t)setpoint_c * 10 - temp_filt;
-    dt10 = temp_filt - ctrl->prev_temp_x10;
-    ctrl->prev_temp_x10 = temp_filt;
-
-    p = div_s32_trunc(kp_s * e10, 10u);
-    d = -div_s32_trunc(kd_s * dt10, 10u);
-
-    if ((e10 > CONTROL_NEAR_E10) || (e10 < -CONTROL_NEAR_E10)) {
-        ctrl->integral = 0;
-        out = p + d;
-    } else {
-        int32_t delta = div_s32_trunc(ki_s * e10, 1000u);
-        int32_t i_limit = (int32_t)((uint32_t)max_out / (uint32_t)CONTROL_I_DIV);
-        int32_t next;
-
-        if (i_limit < 1) {
-            i_limit = 1;
-        }
-        next = ctrl->integral + delta;
-        if (next < 0) {
-            next = 0;
-        } else if (next > i_limit) {
-            next = i_limit;
-        }
-        if ((e10 > 0) && ((p + ctrl->integral) >= (int32_t)max_out)) {
-            next = ctrl->integral;
-        }
-        ctrl->integral = next;
-        out = p + d + ctrl->integral;
-    }
-
-    if (out < 0) {
-        out = 0;
-    } else if (out > (int32_t)max_out) {
-        out = (int32_t)max_out;
-    }
-
-    ctrl->last_p = p;
-    ctrl->last_i = ctrl->integral;
-    ctrl->last_d = d;
-    ctrl->last_out = out;
-    return (uint16_t)out;
+    return control_pid_step(ctrl, setpoint_c, temp_x10, gain_max_out,
+                            out_limit, step_ms);
 }

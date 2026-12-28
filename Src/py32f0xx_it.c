@@ -40,3 +40,13 @@ void SysTick_Handler(void)
 {
     board_tick_inc();
 }
+
+void TIM16_IRQHandler(void)
+{
+    if (LL_TIM_IsActiveFlag_UPDATE(TIM16) != 0u) {
+        LL_TIM_ClearFlag_UPDATE(TIM16);
+        LL_TIM_DisableAllOutputs(TIM1);
+        LL_TIM_DisableCounter(TIM1);
+        LL_TIM_DisableCounter(TIM16);
+    }
+}

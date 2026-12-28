@@ -25,7 +25,7 @@ uint8_t safety_can_heat(const sensors_state_t *sensors);
 
 void safety_monitor_reset(void);
 uint8_t safety_monitor_sensors(const sensors_state_t *sensors, uint32_t now,
-                               uint8_t heating);
+                               uint8_t heating, uint16_t step_ms);
 uint8_t safety_monitor_heating(const sensors_state_t *sensors, uint16_t out,
                                uint16_t max_out, uint16_t step_ms, uint32_t now);
 

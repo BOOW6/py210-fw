@@ -6,5 +6,6 @@ void HardFault_Handler(void);
 void SVC_Handler(void);
 void PendSV_Handler(void);
 void SysTick_Handler(void);
+void TIM16_IRQHandler(void);
 
 #endif /* C210_PY32F0XX_IT_H */

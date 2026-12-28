@@ -6,6 +6,7 @@
 #include "py32f0xx_ll_tim.h"
 
 static uint16_t g_heater_duty;
+static uint32_t g_burst_ticks;
 
 void heater_init(void)
 {
@@ -15,9 +16,15 @@ void heater_init(void)
 
     LL_GPIO_ResetOutputPin(GPIOB, LL_GPIO_PIN_0);
     LL_APB1_GRP2_EnableClock(LL_APB1_GRP2_PERIPH_TIM1);
-    LL_TIM_DisableAllOutputs(TIM1);
+    LL_APB1_GRP2_EnableClock(LL_APB1_GRP2_PERIPH_TIM16);
 
-    /* TIM1_CH2N on PB0, 24 MHz / (0 + 1) / (1199 + 1) = 20 kHz. */
+    LL_TIM_DisableAllOutputs(TIM1);
+    LL_TIM_DisableCounter(TIM1);
+    LL_TIM_DisableCounter(TIM16);
+
+    /* TIM1: original proven 20 kHz carrier on CH2N (PB0).
+       Gating 20 kHz PWM keeps 20 V input current smooth and avoids
+       over-current tripping a PD charger. */
     tim.Prescaler = 0u;
     tim.CounterMode = LL_TIM_COUNTERMODE_UP;
     tim.Autoreload = HEATER_PWM_PERIOD - 1u;
@@ -25,8 +32,6 @@ void heater_init(void)
     tim.RepetitionCounter = 0u;
     LL_TIM_Init(TIM1, &tim);
 
-    /* CH2N is the complement of OC2REF. CCR2 = period - high duty, so
-       duty=0 -> CCR2=1200 keeps CH2N low, duty=1200 -> CCR2=0 full on. */
     oc.OCMode = LL_TIM_OCMODE_PWM1;
     oc.OCState = LL_TIM_OCSTATE_ENABLE;
     oc.OCNState = LL_TIM_OCSTATE_ENABLE;
@@ -36,9 +41,23 @@ void heater_init(void)
     oc.OCIdleState = LL_TIM_OCIDLESTATE_LOW;
     oc.OCNIdleState = LL_TIM_OCIDLESTATE_LOW;
     LL_TIM_OC_Init(TIM1, LL_TIM_CHANNEL_CH2, &oc);
+    LL_TIM_ClearFlag_UPDATE(TIM1);
 
-    LL_TIM_EnableCounter(TIM1);
+    /* TIM16: burst-window one-shot timer, 4 us per tick. */
+    tim.Prescaler = 95u;
+    tim.CounterMode = LL_TIM_COUNTERMODE_UP;
+    tim.Autoreload = 1u;
+    tim.ClockDivision = LL_TIM_CLOCKDIVISION_DIV1;
+    tim.RepetitionCounter = 0u;
+    LL_TIM_Init(TIM16, &tim);
+    LL_TIM_SetOnePulseMode(TIM16, LL_TIM_ONEPULSEMODE_SINGLE);
+    LL_TIM_ClearFlag_UPDATE(TIM16);
+    LL_TIM_EnableIT_UPDATE(TIM16);
+    NVIC_SetPriority(TIM16_IRQn, 0);
+    NVIC_EnableIRQ(TIM16_IRQn);
+
     g_heater_duty = 0u;
+    g_burst_ticks = 0u;
 
     gpio.Pin = LL_GPIO_PIN_0;
     gpio.Mode = LL_GPIO_MODE_ALTERNATE;
@@ -49,42 +68,73 @@ void heater_init(void)
     LL_GPIO_Init(GPIOB, &gpio);
 }
 
-void heater_set_duty(uint16_t duty)
+void heater_start_burst(uint16_t pwm_duty, uint32_t burst_ticks)
 {
-    if (duty > HEATER_PWM_PERIOD) {
-        duty = HEATER_PWM_PERIOD;
+    LL_TIM_DisableAllOutputs(TIM1);
+    LL_TIM_DisableCounter(TIM1);
+    LL_TIM_DisableCounter(TIM16);
+    LL_TIM_ClearFlag_UPDATE(TIM1);
+    LL_TIM_SetCounter(TIM1, 0u);
+    LL_TIM_ClearFlag_UPDATE(TIM16);
+    LL_TIM_SetCounter(TIM16, 0u);
+
+    if ((pwm_duty == 0u) || (burst_ticks == 0u)) {
+        LL_TIM_OC_SetCompareCH2(TIM1, HEATER_PWM_PERIOD);
+        g_heater_duty = 0u;
+        g_burst_ticks = 0u;
+        return;
+    }
+    if (pwm_duty > HEATER_PWM_PERIOD) {
+        pwm_duty = HEATER_PWM_PERIOD;
+    }
+    if (burst_ticks > 65534u) {
+        burst_ticks = 65534u;
     }
 
-    g_heater_duty = duty;
-    LL_TIM_OC_SetCompareCH2(TIM1, (uint32_t)(HEATER_PWM_PERIOD - duty));
+    LL_TIM_OC_SetCompareCH2(TIM1, (uint32_t)(HEATER_PWM_PERIOD - pwm_duty));
+    LL_TIM_EnableCounter(TIM1);
+    LL_TIM_EnableAllOutputs(TIM1);
 
-    if (duty == 0u) {
-        LL_TIM_DisableAllOutputs(TIM1);
-    } else {
-        LL_TIM_EnableAllOutputs(TIM1);
-    }
+    LL_TIM_SetAutoReload(TIM16, burst_ticks);
+    g_burst_ticks = burst_ticks;
+    g_heater_duty = (uint16_t)(((uint32_t)pwm_duty * burst_ticks +
+                                (HEATER_PERIOD_TICKS / 2u)) /
+                               HEATER_PERIOD_TICKS);
+    LL_TIM_EnableCounter(TIM16);
 }
 
 void heater_disable(void)
 {
-    heater_set_duty(0u);
+    LL_TIM_DisableAllOutputs(TIM1);
+    LL_TIM_DisableCounter(TIM1);
+    LL_TIM_DisableCounter(TIM16);
+    LL_TIM_ClearFlag_UPDATE(TIM1);
+    LL_TIM_ClearFlag_UPDATE(TIM16);
+    LL_TIM_OC_SetCompareCH2(TIM1, HEATER_PWM_PERIOD);
+    g_heater_duty = 0u;
+    g_burst_ticks = 0u;
 }
 
 void heater_suspend_for_sample(void)
 {
     LL_TIM_DisableAllOutputs(TIM1);
+    LL_TIM_DisableCounter(TIM1);
+    LL_TIM_DisableCounter(TIM16);
+    LL_TIM_ClearFlag_UPDATE(TIM16);
 }
 
 void heater_resume_after_sample(void)
 {
-    if (g_heater_duty != 0u) {
-        LL_TIM_EnableAllOutputs(TIM1);
-    }
 }
 
 uint16_t heater_get_duty(void)
 {
     return g_heater_duty;
+}
+
+uint32_t heater_get_pulse_ticks(void)
+{
+    return g_burst_ticks;
 }
 
 uint8_t heater_is_enabled(void)
